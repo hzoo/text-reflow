@@ -249,6 +249,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let focusSpeed = 1
   const DIM_ALPHA = 0.35
   const focusFade = new Map<number, number>()
+  let wrapPin: { word: Word; x: number } | null = null
   let fullFocusPush = false
 
   function applyDPR() {
@@ -552,7 +553,20 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return contentHeight <= availableHeight && maxX <= availableWidth
   }
 
+  function pinFocusedSentence() {
+    const sentence = hoveredSentenceGlobal()
+    const word = sentence === null ? undefined : model.wordsBySentence[sentence]?.[0]
+    wrapPin = word ? { word, x: word.targetX } : null
+  }
+
+  function layoutPin() {
+    if (!wrapPin || visibleWords.length === 0) return undefined
+    const index = wrapPin.word.tokenIndex - visibleWords[0].tokenIndex
+    return visibleWords[index] === wrapPin.word ? { index, x: wrapPin.x } : undefined
+  }
+
   function layoutForSettings(useAnchor: boolean) {
+    if (useAnchor) pinFocusedSentence()
     if (!autoFont || visibleWords.length === 0) {
       layoutCurrentBeat(true, useAnchor)
       return
@@ -608,7 +622,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     measureFont()
     
     measureWords()
-    const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows })
+    const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows, pin: layoutPin() })
     lastLayoutMaxRow = maxRow
     
     // Eagerly update sentence metrics
@@ -635,12 +649,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const rowScale = oldLineH / metrics.lineH
       const rowShift = (oldAnimPadY + oldAnimPanY - metrics.padY - panY) / metrics.lineH
       const xScale = fontSize / oldFontSize
+      const pivotX = wrapPin?.x ?? 0
       animPadY = metrics.padY
       animPanY = panY
       for (let i = 0, len = visibleWords.length; i < len; i++) {
         const w = visibleWords[i]
         w.animY = rowShift + w.animY * rowScale
-        w.animX *= xScale
+        w.animX = pivotX + (w.animX - pivotX) * xScale
       }
     }
 

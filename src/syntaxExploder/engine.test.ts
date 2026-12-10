@@ -309,3 +309,30 @@ test('resizing the window brings the focused sentence back to the middle', () =>
     expect(Math.abs(middle - 200)).toBeLessThan(30)
   })
 })
+
+test('changing the font size leaves the start of the focused sentence where it was', () => {
+  const source = Array.from({ length: 14 }, (_, index) => `Sentence ${index} carries a handful of ordinary words along.`).join(' ')
+  withCanvas(source, ({ engine, flushFrame, focusSentence, drawnText }) => {
+    const settledStart = () => {
+      for (let i = 0; i < 300; i++) flushFrame()
+      drawnText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      const focused = drawnText.filter(entry => entry.alpha === 1)
+      return { x: focused[0].x, text: focused[0].text, lines: new Set(drawnText.map(entry => entry.y)).size }
+    }
+    engine.commit({ fontSizing: { kind: 'manual', size: 20 } })
+    focusSentence(6)
+    const before = settledStart()
+    expect(before.text).toBe('Sentence ')
+    expect(before.x).toBeGreaterThan(100)
+
+    for (const size of [23, 31, 17, 20]) {
+      engine.commit({ fontSizing: { kind: 'manual', size } })
+      const after = settledStart()
+      expect(after.text).toBe('Sentence ')
+      expect(after.x).toBe(before.x)
+      expect(Math.max(...drawnText.map(entry => entry.x))).toBeLessThan(1024)
+    }
+  })
+})
