@@ -24,6 +24,8 @@ export type RenderState = {
   readonly animPadY: number
   readonly animPadX: number
   readonly animPanY: number
+  readonly viewTop: number
+  readonly viewBottom: number
   readonly fontString: string
   readonly fontSize: number
   readonly hoveredSentence: number | null
@@ -44,8 +46,8 @@ export function findVisibleRange(
   margin = 0
 ): { start: number; end: number } {
   const { metrics } = state
-  const viewportTop = -margin
-  const viewportBottom = window.innerHeight + margin
+  const viewportTop = state.viewTop - margin
+  const viewportBottom = state.viewBottom + margin
 
   if (words.length === 0) return { start: 0, end: 0 }
 
@@ -133,8 +135,8 @@ export function createRenderer(state: RenderState) {
     const height = wordHeight(w) * pos.s
     const top = pos.y
     const bottom = pos.y + height
-    const viewportTop = -margin
-    const viewportBottom = window.innerHeight + margin
+    const viewportTop = state.viewTop - margin
+    const viewportBottom = state.viewBottom + margin
     return bottom >= viewportTop && top <= viewportBottom
   }
 
@@ -142,8 +144,8 @@ export function createRenderer(state: RenderState) {
     const height = wordHeight(w) * pos.s
     const top = pos.y
     const bottom = pos.y + height
-    const viewportTop = -metrics.lineH
-    const viewportBottom = window.innerHeight + metrics.lineH
+    const viewportTop = state.viewTop - metrics.lineH
+    const viewportBottom = state.viewBottom + metrics.lineH
     return bottom >= viewportTop && top <= viewportBottom
   }
 

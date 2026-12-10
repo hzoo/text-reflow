@@ -14,11 +14,15 @@ function withCanvas(source: string, run: (fixture: {
   drawnImages: { width: number; height: number }[]
   drawnText: { text: string; x: number; y: number }[]
   openedUrls: string[]
+  scales: number[]
+  bars: { x: number; y: number; width: number; height: number }[]
 }) => void) {
   const images: TestImage[] = []
   const drawnImages: { width: number; height: number }[] = []
   const drawnText: { text: string; x: number; y: number }[] = []
   const openedUrls: string[] = []
+  const scales: number[] = []
+  const bars: { x: number; y: number; width: number; height: number }[] = []
   const frames = new Map<number, FrameRequestCallback>()
   const timers = new Map<number, () => void>()
   const listeners = new Map<string, (event?: { offsetX: number; offsetY: number }) => void>()
@@ -39,7 +43,9 @@ function withCanvas(source: string, run: (fixture: {
       const narrowCharacters = text.split('i').length - 1
       return { width: (text.length - narrowCharacters / 2) * fontSize / 2 }
     },
-    setTransform() {}, save() {}, restore() {}, clearRect() {}, fillRect() {}, strokeRect() {},
+    setTransform() {}, save() {}, restore() {}, clearRect() {}, strokeRect() {}, translate() {},
+    scale(x: number) { scales.push(x) },
+    fillRect(x: number, y: number, width: number, height: number) { bars.push({ x, y, width, height }) },
     fillText(text: string, x: number, y: number) { drawnText.push({ text, x, y }) },
     drawImage(_image: unknown, _x: number, _y: number, width: number, height: number) {
       drawnImages.push({ width, height })
@@ -88,6 +94,8 @@ function withCanvas(source: string, run: (fixture: {
       drawnImages,
       drawnText,
       openedUrls,
+      scales,
+      bars,
     })
   } finally {
     engine?.destroy()
@@ -214,5 +222,32 @@ test('Auto keeps the largest size that fits beside an image that nearly fills th
     engine.commit({ fontSizing: { kind: 'auto' } })
     resize(1024, 262)
     expect(engine.getFontSize()).toBe(24)
+  })
+})
+
+test('the overview shrinks a long document to bars and a click there moves the focus', () => {
+  const source = Array.from({ length: 300 }, (_, index) => `Sentence number ${index} sits on its own line.`).join('\n')
+  withCanvas(source, ({ engine, flushFrame, click, drawnText, bars, scales }) => {
+    const focused: Array<number | null> = []
+    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
+    flushFrame()
+    expect(scales.at(-1)).toBe(1)
+
+    engine.toggleOverview()
+    for (let i = 0; i < 200; i++) flushFrame()
+    drawnText.length = 0
+    bars.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    expect(scales.at(-1)).toBeLessThan(0.2)
+    expect(drawnText).toHaveLength(0)
+    expect(bars.length).toBeGreaterThan(100)
+
+    click(512, 590)
+    expect(focused.at(-1)).toBeGreaterThan(50)
+
+    engine.toggleOverview()
+    for (let i = 0; i < 200; i++) flushFrame()
+    expect(scales.at(-1)).toBe(1)
   })
 })

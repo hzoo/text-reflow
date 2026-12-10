@@ -84,6 +84,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (key === 'v') deps.toggleViewMode()
         else if (key === 'r') deps.restartReading(engine)
         else if (key === 'e') engine.goToLastSentence()
+        else if (key === 'z') engine.toggleOverview()
         else if (key === 'i' || key === 'm') { e.preventDefault(); deps.openInput() }
         else if (key === '=' || key === '+') setManualFontSize(fontSize$.peek() + 2)
         else if (key === '-') setManualFontSize(fontSize$.peek() - 2)
@@ -99,9 +100,25 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       if (target && target.closest('[data-native-scroll="true"]')) return
 
       // Allow scrolling even when HUD is open
+      if (e.ctrlKey) {
+        e.preventDefault()
+        const engine = engineRef.current
+        if (engine) engine.setZoom(engine.getZoom() * Math.exp(-e.deltaY * 0.01))
+        return
+      }
       if (Math.abs(e.deltaY) < 1) return
       e.preventDefault()
       stepByDelta(e.deltaY, wheelAccum, 60)
+    }
+
+    let gestureStartZoom = 1
+    const handleGestureStart = (e: Event) => {
+      e.preventDefault()
+      gestureStartZoom = engineRef.current?.getZoom() ?? 1
+    }
+    const handleGestureChange = (e: Event) => {
+      e.preventDefault()
+      engineRef.current?.setZoom(gestureStartZoom * (e as Event & { scale: number }).scale)
     }
 
     // --- Touch ---
@@ -211,6 +228,8 @@ export function useEngineInput(deps: UseEngineInputDeps) {
     // --- Register ---
     window.addEventListener('keydown', handleKeyDown)
     window.addEventListener('wheel', handleWheel, { passive: false })
+    window.addEventListener('gesturestart', handleGestureStart)
+    window.addEventListener('gesturechange', handleGestureChange)
     document.addEventListener('paste', handlePaste)
     document.addEventListener('dragover', handleDragOver)
     document.addEventListener('dragleave', handleDragLeave)
@@ -223,7 +242,9 @@ export function useEngineInput(deps: UseEngineInputDeps) {
     return () => {
       window.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('wheel', handleWheel)
-      document.removeEventListener('paste', handlePaste)
+      window.removeEventListener('gesturestart', handleGestureStart)
+    window.removeEventListener('gesturechange', handleGestureChange)
+    document.removeEventListener('paste', handlePaste)
       document.removeEventListener('dragover', handleDragOver)
       document.removeEventListener('dragleave', handleDragLeave)
       document.removeEventListener('drop', handleDrop)
