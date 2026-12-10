@@ -27,6 +27,7 @@ type ReflowPrefs = {
   focusStyle: FocusStyleId
   viewMode: 'full' | 'paragraph'
   fullPush: boolean
+  clauses: boolean
   moveSpeed: number
   panSpeed: number
   focusSpeed: number
@@ -50,7 +51,7 @@ export const MOTION_PRESETS: Record<MotionPreset, { move: number; pan: number; f
 
 const DEFAULT_PREFS: ReflowPrefs = {
   beat: 'reader', focusStyle: 'gray', viewMode: 'full',
-  fullPush: false, moveSpeed: 1.8, panSpeed: 1.8, focusSpeed: 1.8, fontSize: 24,
+  fullPush: false, clauses: false, moveSpeed: 1.8, panSpeed: 1.8, focusSpeed: 1.8, fontSize: 24,
   positions: {}, liteMode: true, liteVariant: 'poster', liteFitUnit: 'sentence', litePosterAlign: 'center',
   motionPreset: 'snappy',
 }
@@ -70,6 +71,7 @@ function loadPrefs(): Partial<ReflowPrefs> {
     if (FOCUS_STYLES.includes(obj.focusStyle)) out.focusStyle = obj.focusStyle
     if (obj.viewMode === 'full' || obj.viewMode === 'paragraph') out.viewMode = obj.viewMode
     if (typeof obj.fullPush === 'boolean') out.fullPush = obj.fullPush
+    if (typeof obj.clauses === 'boolean') out.clauses = obj.clauses
     if (typeof obj.moveSpeed === 'number' && obj.moveSpeed > 0) out.moveSpeed = obj.moveSpeed
     if (typeof obj.panSpeed === 'number' && obj.panSpeed > 0) out.panSpeed = obj.panSpeed
     if (typeof obj.focusSpeed === 'number' && obj.focusSpeed > 0) out.focusSpeed = obj.focusSpeed
@@ -119,6 +121,7 @@ export const moveSpeed$ = signal(prefs.moveSpeed)
 export const panSpeed$ = signal(prefs.panSpeed)
 export const focusSpeed$ = signal(prefs.focusSpeed)
 export const fullPush$ = signal(prefs.fullPush)
+export const clauses$ = signal(prefs.clauses)
 const initiallyAuto = prefs.autoFont ?? (typeof window !== 'undefined' && isMobile())
 export const fontSizing$ = signal<FontSizing>(initiallyAuto ? { kind: 'auto' } : { kind: 'manual', size: prefs.fontSize })
 export const fittedFontSize$ = signal(prefs.fontSize)
@@ -255,6 +258,7 @@ effect(() => {
     focusStyle: focusStyle$.value,
     viewMode: viewMode$.value,
     fullPush: fullPush$.value,
+    clauses: clauses$.value,
     moveSpeed: moveSpeed$.value,
     panSpeed: panSpeed$.value,
     focusSpeed: focusSpeed$.value,

@@ -54,62 +54,26 @@ function wrapBackward(words: Word[], pin: Pin, left: number, maxWidth: number, r
   return { row: lineRow, x }
 }
 
-export function layoutReaderPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin }: LayoutContext): LayoutResult {
+const CLAUSE_END = /[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/
+const CLAUSE_RESET = /;["'\u201d\u2019)\]]*$/
+const CLAUSE_MIN_WORDS = 3
+const CLAUSE_MAX_STEPS = 3
+
+function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin, clauses }: LayoutContext, indentShare: number): LayoutResult {
   const words = overrideWords ?? model.words
   const maxWidth = Number.isFinite(metrics.maxCols) ? metrics.maxCols : 200
-  const pin = resolvePin(words, requestedPin, maxWidth)
-  let row = 0
-  let x = 0
-  let maxRow = 0
-
-  for (let i = 0; i < words.length; i++) {
-    if (pin && i === pin.from) {
-      const placed = wrapBackward(words, pin, 0, maxWidth, row)
-      row = placed.row
-      x = placed.x
-      i = pin.index
-    }
-    const w = words[i]
-    const next = words[i + 1]
-    const widthRaw = w.pixelWidth
-    const width = Number.isFinite(widthRaw) ? Math.max(1, widthRaw) : 1
-    if (x > 0 && x + width > maxWidth) {
-      row++
-      x = 0
-    }
-
-    w.targetX = Math.round(x)
-    w.targetY = row
-    
-    // Track maxRow including image span
-    const span = w.imageH ? Math.max(1, Math.ceil(w.imageH / metrics.lineH)) : 1
-    const endRow = row + span - 1
-    if (endRow > maxRow) maxRow = endRow
-
-    x += width
-
-    const isParagraphEnd = !next || next.paragraphIndex !== w.paragraphIndex
-    const baseBreak = w.breakAfter ? Math.max(1, Number.isFinite(w.breakAfterRows) ? w.breakAfterRows : 1) : 0
-    const breakRows = isParagraphEnd ? Math.max(baseBreak, paragraphBreakRows) : baseBreak
-    if (breakRows > 0) {
-      row += breakRows
-      x = 0
-    }
-  }
-
-  return { maxRow }
-}
-
-export function layoutLadderPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin }: LayoutContext): LayoutResult {
-  const words = overrideWords ?? model.words
-  const maxWidth = Number.isFinite(metrics.maxCols) ? metrics.maxCols : 200
-  const maxIndent = Math.floor(maxWidth * 0.18)
+  const maxIndent = Math.floor(maxWidth * indentShare)
+  const clauseStep = Math.min(Math.round(metrics.lineH), Math.floor(maxWidth * 0.08))
+  const clauseFrom = clauses ? clauses.from : -1
+  const clauseTo = clauses ? clauses.to : -1
 
   let row = 0
   let x = 0
   let indent = 0
   let maxRow = 0
-  const pin = resolvePin(words, requestedPin, maxWidth)
+  let clauseLevel = 0
+  let clauseWords = 0
+  const pin = clauses ? null : resolvePin(words, requestedPin, maxWidth)
 
   for (let i = 0; i < words.length; i++) {
     if (pin && i === pin.from) {
@@ -120,19 +84,24 @@ export function layoutLadderPixels({ model, metrics, words: overrideWords, parag
     }
     const w = words[i]
     const next = words[i + 1]
-    const widthRaw = w.pixelWidth
-    const width = Number.isFinite(widthRaw) ? Math.max(1, widthRaw) : 1
-    if (x === 0) x = indent
+    const width = widthOf(w)
+    const inClauses = i >= clauseFrom && i < clauseTo
+    if ((i === clauseFrom || i === clauseTo) && x !== 0) {
+      row++
+      x = 0
+    }
+    if (i === clauseFrom) clauseLevel = clauseWords = 0
+    const lineLeft = inClauses ? indent + clauseLevel * clauseStep : indent
+    if (x === 0) x = lineLeft
 
     if (x > 0 && x + width > maxWidth) {
       row++
-      x = indent
+      x = lineLeft
     }
 
     w.targetX = Math.round(x)
     w.targetY = row
-    
-    // Track maxRow
+
     const span = w.imageH ? Math.max(1, Math.ceil(w.imageH / metrics.lineH)) : 1
     const endRow = row + span - 1
     if (endRow > maxRow) maxRow = endRow
@@ -146,8 +115,24 @@ export function layoutLadderPixels({ model, metrics, words: overrideWords, parag
       row += breakRows
       x = 0
       if (!w.imageUrl) indent = indent === 0 ? maxIndent : 0
+    } else if (inClauses) {
+      clauseWords++
+      if (clauseWords >= CLAUSE_MIN_WORDS && clauseTo - 1 - i >= CLAUSE_MIN_WORDS && CLAUSE_END.test(w.text)) {
+        clauseLevel = CLAUSE_RESET.test(w.text) ? 0 : Math.min(clauseLevel + 1, CLAUSE_MAX_STEPS)
+        clauseWords = 0
+        row++
+        x = 0
+      }
     }
   }
 
   return { maxRow }
+}
+
+export function layoutReaderPixels(ctx: LayoutContext): LayoutResult {
+  return layoutPixels(ctx, 0)
+}
+
+export function layoutLadderPixels(ctx: LayoutContext): LayoutResult {
+  return layoutPixels(ctx, 0.18)
 }

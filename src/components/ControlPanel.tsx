@@ -11,6 +11,7 @@ import {
   maxWidth$,
   motionPreset$,
   fullPush$,
+  clauses$,
   fontSizing$,
   setManualFontSize,
   toggleAutoFont,
@@ -118,6 +119,11 @@ export function ControlPanel() {
                 label="Space around focus" 
                 active={fullPush$.value} 
                 onClick={() => { fullPush$.value = !fullPush$.value }} 
+              />
+              <FooterToggle
+                label="Break at clauses"
+                active={clauses$.value}
+                onClick={() => { clauses$.value = !clauses$.value }}
               />
             </div>
             <div class="text-[11px] text-muted font-medium">
@@ -405,6 +411,7 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       ['Click', 'When zoomed out, jump there'],
       ['+  −', 'Larger or smaller text'],
       ['F', 'How the sentence you are reading stands out'],
+      ['C', 'One clause per line in the sentence you are reading'],
       ['V', 'Whole text or one paragraph'],
       ['1  2', 'Plain or indented paragraphs'],
       ['Left edge', 'Hover for the outline'],

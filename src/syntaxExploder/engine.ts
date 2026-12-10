@@ -255,6 +255,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let searchText: string[] | null = null
   let onJump: ((fromGlobalSentence: number) => void) | null = null
   let fullFocusPush = false
+  let clauseBreaks = false
 
   function applyDPR() {
     // Cap DPR at 2 for mobile perf (3x is 2.25x more pixels than 2x)
@@ -569,6 +570,25 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return visibleWords[index] === wrapPin.word ? { index, x: wrapPin.x } : undefined
   }
 
+  function layoutClauses() {
+    if (!clauseBreaks || visibleWords.length === 0) return undefined
+    const sentence = hoveredSentenceGlobal()
+    const sentenceWords = sentence === null ? undefined : model.wordsBySentence[sentence]
+    if (!sentenceWords || sentenceWords.length === 0) return undefined
+    const from = sentenceWords[0].tokenIndex - visibleWords[0].tokenIndex
+    if (visibleWords[from] !== sentenceWords[0]) return undefined
+    return { from, to: from + sentenceWords.length }
+  }
+
+  function focusMoved() {
+    if (!clauseBreaks) {
+      updatePanForSentence()
+      return
+    }
+    if (running) layoutForSettings(false)
+    else layoutCurrentBeat(true, false)
+  }
+
   function layoutForSettings(useAnchor: boolean) {
     if (useAnchor) pinFocusedSentence()
     if (!autoFont || visibleWords.length === 0) {
@@ -626,7 +646,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     measureFont()
     
     measureWords()
-    const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows, pin: layoutPin() })
+    const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows, pin: layoutPin(), clauses: layoutClauses() })
     lastLayoutMaxRow = maxRow
     
     // Eagerly update sentence metrics
@@ -1288,7 +1308,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const step = computeNextIndex(hoveredSentence, sentenceCountInScope)
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
-    if (hoveredSentence > 0) updatePanForSentence()
+    if (hoveredSentence > 0) focusMoved()
     notifyStateChange()
     invalidate()
     return 'ok'
@@ -1299,7 +1319,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const step = computePrevIndex(hoveredSentence, sentenceCountInScope)
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
-    if (hoveredSentence < sentenceCountInScope - 1) updatePanForSentence()
+    if (hoveredSentence < sentenceCountInScope - 1) focusMoved()
     notifyStateChange()
     invalidate()
     return 'ok'
@@ -1311,7 +1331,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function setSentence(index: number | null, opts: { snap?: boolean } = {}) {
     hoveredSentence = clampIndex(index, sentenceCountInScope)
-    updatePanForSentence()
+    focusMoved()
     if (opts.snap) {
       settleFocusFade()
       animPadY = metrics.padY
@@ -1371,6 +1391,12 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     toggleOverview: () => setZoom(zoom < 1 ? 1 : 0),
     setSearch,
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
+    setClauseBreaks: (next: boolean) => {
+      if (next === clauseBreaks) return
+      clauseBreaks = next
+      if (running) layoutForSettings(true)
+      else layoutCurrentBeat(true, true)
+    },
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },
     commit,
     destroy,

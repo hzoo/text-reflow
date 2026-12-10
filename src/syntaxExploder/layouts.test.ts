@@ -131,3 +131,41 @@ describe('all layouts with sample texts', () => {
     }
   }
 })
+
+describe('clause breaks', () => {
+  const text = 'Before it all. When the rain came down, the river rose over the bank; the town, which had waited all night, went quiet at last. After it all.'
+  const metrics: Metrics = { ...defaultMetrics, maxCols: 2000 }
+
+  function lay(clauses?: { from: number; to: number }) {
+    const doc = parseText(text)
+    for (const w of doc.words) w.pixelWidth = 10 * (w.text.length + 1)
+    layoutReaderPixels({ model: doc, metrics, clauses })
+    return doc
+  }
+
+  test('the focused sentence gets one clause per line and the rest stays wrapped', () => {
+    const plain = lay()
+    expect(new Set(plain.words.map(w => w.targetY)).size).toBe(1)
+
+    const sentence = plain.wordsBySentence[1]
+    const from = plain.words.indexOf(sentence[0])
+    const doc = lay({ from, to: from + sentence.length })
+    const focused = doc.wordsBySentence[1]
+    const lines = new Map<number, string[]>()
+    for (const w of focused) lines.set(w.targetY, [...(lines.get(w.targetY) ?? []), w.text])
+    expect([...lines.values()].map(l => l.join(' '))).toEqual([
+      'When the rain came down,',
+      'the river rose over the bank;',
+      'the town, which had waited all night,',
+      'went quiet at last.',
+    ])
+    const starts = [...lines.keys()].map(row => focused.find(w => w.targetY === row)!.targetX)
+    expect(starts[0]).toBe(0)
+    expect(starts[1]).toBeGreaterThan(0)
+    expect(starts[2]).toBe(0)
+    expect(starts[3]).toBeGreaterThan(0)
+    expect(doc.wordsBySentence[0].every(w => w.targetY === 0)).toBe(true)
+    expect(doc.wordsBySentence[2][0].targetX).toBe(0)
+    expect(doc.wordsBySentence[2][0].targetY).toBe(focused[focused.length - 1].targetY + 1)
+  })
+})

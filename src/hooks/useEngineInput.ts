@@ -8,6 +8,7 @@ import {
   searchOpen$,
   searchHits$,
   document$,
+  clauses$,
 } from '../state/signals'
 import { pasteToast$ } from '../components/PasteToast'
 import { readFileToEntry, fetchUrlToEntry, normalizeUrlForJina } from '../state/library'
@@ -101,6 +102,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (key === '/') { e.preventDefault(); searchOpen$.value = true }
         else if (key === 'n' && searchHits$.peek().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
         else if (key === 'f') engine.cycleFocusStyle()
+        else if (key === 'c') clauses$.value = !clauses$.peek()
         else if (key === 'v') deps.toggleViewMode()
         else if (key === 'r' || e.key === 'Home') deps.restartReading(engine)
         else if (key === 'e' || e.key === 'End') deps.jumpTo(engine, document$.peek().sentenceCount - 1)

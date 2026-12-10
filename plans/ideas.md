@@ -92,4 +92,6 @@ Ideas 19, 24, 29 and the heading parts of 20 share one prerequisite: a margin tr
 
 4 (focus cross-fade), 18 (search), 19 (margin heading, as a DOM element with the outline on hover), 20 (back stack on Backspace, without the camera pull-back), 22 (click to focus), 23 (paragraph and heading keys). Also: key-repeat guard, Esc leaves the overview, pinch over the menu, link cursor, a Keys tab in the menu.
 
+Also built: 1 (clause staircase) as a toggle on `c`, off by default. It breaks after `, ; : —` when at least three words sit on each side, steps in after each break up to three steps, and returns to the margin after a semicolon. It does not yet break before conjunctions. Every focus step re-wraps the whole text: 0.2ms at 8k words and 2.5ms at 150k in Chrome.
+
 Known and not fixed: a document whose headings carry running numbers ("## Section 1", "## Section 2") can be mistaken for Bible verses by `detectBibleVerses` and collapse into a few giant sentences. This predates the work above.
