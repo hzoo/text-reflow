@@ -564,21 +564,12 @@ export function parseDocument(paragraphs: string[], useMarkdown: boolean): Docum
     const doc = create(paragraph)
 
     for (const word of doc.words) {
-      const globalToken = tokenOffset + word.tokenIndex
-      const globalSentence = sentenceOffset + word.sentenceIndex
-      const id = `w${globalToken}`
-
-      const nextWord: Word = {
-        ...word,
-        id,
-        tokenIndex: globalToken,
-        sentenceIndex: globalSentence,
-        paragraphIndex,
-      }
-
-      words.push(nextWord)
-      if (!wordsBySentence[globalSentence]) wordsBySentence[globalSentence] = []
-      wordsBySentence[globalSentence].push(nextWord)
+      word.tokenIndex += tokenOffset
+      word.sentenceIndex += sentenceOffset
+      word.id = `w${word.tokenIndex}`
+      word.paragraphIndex = paragraphIndex
+      words.push(word)
+      ;(wordsBySentence[word.sentenceIndex] ??= []).push(word)
     }
 
     tokenOffset += doc.words.length
