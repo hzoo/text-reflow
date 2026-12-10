@@ -113,7 +113,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let fontString = ''
   const fontCache = new Map<string, string>()
 
-  const WIDTH_TABLE_MAX = 8
+  const WIDTH_TABLE_MAX = 12
   let widthIds = new Int32Array(0)
   let widthTokenCount = 0
   const widthTables = new Map<number, Float64Array>()
@@ -334,9 +334,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function widthTable(): Float64Array {
-    let table = widthTables.get(fontSize)
-    if (table) return table
-    table = new Float64Array(widthTokenCount)
+    const table = widthTables.get(fontSize) ?? new Float64Array(widthTokenCount)
+    widthTables.delete(fontSize)
     widthTables.set(fontSize, table)
     if (widthTables.size > WIDTH_TABLE_MAX) widthTables.delete(widthTables.keys().next().value!)
     return table
@@ -553,24 +552,20 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     const anchor = useAnchor ? captureLayoutAnchor() : null
 
-    let bestSize = AUTO_FIT_MIN_PX
-    fontSize = bestSize
-    layoutCurrentBeat(false)
+    let minSize = AUTO_FIT_MIN_PX
+    let maxSize = AUTO_FIT_MAX_PX
+    let bestSize = minSize
 
-    if (contentFits(visibleWords)) {
-      let minSize = AUTO_FIT_MIN_PX + 1
-      let maxSize = AUTO_FIT_MAX_PX
-      while (minSize <= maxSize) {
-        const testSize = Math.floor((minSize + maxSize) / 2)
-        fontSize = testSize
-        layoutCurrentBeat(false)
+    while (minSize <= maxSize) {
+      const testSize = Math.floor((minSize + maxSize) / 2)
+      fontSize = testSize
+      layoutCurrentBeat(false)
 
-        if (contentFits(visibleWords)) {
-          bestSize = testSize
-          minSize = testSize + 1
-        } else {
-          maxSize = testSize - 1
-        }
+      if (contentFits(visibleWords)) {
+        bestSize = testSize
+        minSize = testSize + 1
+      } else {
+        maxSize = testSize - 1
       }
     }
 

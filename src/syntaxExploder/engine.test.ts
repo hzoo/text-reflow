@@ -205,3 +205,14 @@ test('a jump to the far end of a long document paints measured spacing without b
     expect(pendingTimers()).toBe(0)
   })
 })
+
+test('Auto keeps the largest size that fits beside an image that nearly fills the canvas', () => {
+  withCanvas('[[image:https://example.com/image.png]]Example[[/image]]', ({ engine, flushFrame, resize, images }) => {
+    flushFrame()
+    images[0].load(640, 190)
+    flushFrame()
+    engine.commit({ fontSizing: { kind: 'auto' } })
+    resize(1024, 262)
+    expect(engine.getFontSize()).toBe(24)
+  })
+})
