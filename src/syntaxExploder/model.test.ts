@@ -30,21 +30,6 @@ describe('parseText', () => {
     expect(doc.words[2].sentenceIndex).toBe(1) // Second
   })
 
-  test('marks stopwords', () => {
-    const doc = parseText('the quick brown fox')
-    expect(doc.metaById.get('w0')?.isStop).toBe(true) // the
-    expect(doc.metaById.get('w1')?.isStop).toBe(false) // quick
-  })
-
-  test('marks punctuation', () => {
-    const doc = parseText('hello, world!')
-    expect(doc.metaById.get('w0')?.isPunct).toBe(false) // hello,
-    expect(doc.metaById.get('w1')?.isPunct).toBe(false) // world!
-
-    const doc2 = parseText('wait — what')
-    expect(doc2.metaById.get('w1')?.isPunct).toBe(true) // —
-  })
-
   test('handles sample texts without error', () => {
     for (const [, text] of Object.entries(SAMPLE_TEXTS)) {
       const doc = parseText(text)
@@ -65,7 +50,6 @@ describe('parseText', () => {
     for (const w of doc.words) {
       expect(w.animX).toBe(0)
       expect(w.animY).toBe(0)
-      expect(w.animScale).toBe(1)
       expect(w.focusDy).toBe(0)
     }
   })

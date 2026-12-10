@@ -86,10 +86,8 @@ describe('document model invariants', () => {
         expect(ids.size).toBe(doc.words.length)
       })
 
-      test('metaById has entry for every word', () => {
-        for (const w of doc.words) {
-          expect(doc.metaById.has(w.id)).toBe(true)
-        }
+      test('tokenIndex is the position of each word in the document', () => {
+        doc.words.forEach((w, index) => expect(w.tokenIndex).toBe(index))
       })
     })
   }

@@ -17,11 +17,9 @@ export type RenderState = {
   metrics: Metrics
   fontFamily: string
   fontCache: Map<string, string>
-  getSentenceMetrics?: (index: number) => { centerX: number; centerRow: number; minRow: number; maxRow: number } | null
   imageCache: Map<string, { img: CanvasImageSource; status: 'loading' | 'loaded' | 'error' }>
   ensureImage: (url: string) => void
   scaleEps: number
-  getSentenceWords: (sentenceIndex: number) => Word[]
   getVisibleWords: () => Word[]
   readonly animPadY: number
   readonly animPadX: number
@@ -58,7 +56,7 @@ export function findVisibleRange(
 
   const getWordBottom = (w: Word) => {
     const height = w.imageH || metrics.lineH
-    return getWordTop(w) + height * w.targetScale * w.baseScale
+    return getWordTop(w) + height * w.baseScale
   }
 
   // Binary search for first visible word (bottom >= viewportTop)
@@ -113,53 +111,12 @@ export function createRenderer(state: RenderState) {
     return next
   }
 
-  function getSentenceCenter(sentenceIndex: number): { centerX: number; centerRow: number } {
-    // Should use O(1) metrics from engine if available, but render doesn't have access to engine instance.
-    // However, engine passes `sentenceCenterCache`? No, we removed that dependency in favor of eager.
-    // Wait, the renderer still has `getSentenceWords` and iterates.
-    // To fix this cleanly, we should pass the `sentenceMetrics` array to RenderState.
-    // For now, let's keep the cache usage but note it should be populated by the engine if possible.
-    
-    // Actually, `createRenderer` is called inside `createEngine` and has access to closure variables?
-    // No, `createRenderer` is in a separate file.
-    
-    // We should add `getSentenceMetrics(index)` to RenderState.
-    
-    // Fallback to cache if provider not available
-    if (state.getSentenceMetrics) {
-      const m = state.getSentenceMetrics(sentenceIndex)
-      if (m) return { centerX: m.centerX, centerRow: m.centerRow }
-    }
-
-    // Eager metrics should always be available. Fallback to 0 if not found (shouldn't happen)
-    return { centerX: 0, centerRow: 0 }
-  }
-
   const tmpPos: WordPos = { x: 0, y: 0, s: 1 }
 
   function computeWordPosition(w: Word): WordPos {
-    const fontScale = w.animScale * w.baseScale
-    const zoomScale = w.animScale
-
-    // Base position (unscaled)
-    const baseX = state.animPadX + w.animX
-    const baseY = state.animPadY + state.animPanY + w.animY * metrics.lineH + w.focusDy + w.baselineShift * metrics.lineH
-
-    let x = baseX
-    let y = baseY
-
-    // For magnified words, zoom from the sentence center.
-    // Important: baseScale (headings) should not trigger center-zoom.
-    if (zoomScale > state.scaleEps) {
-      const { centerX, centerRow } = getSentenceCenter(w.sentenceIndex)
-      const centerXPos = state.animPadX + centerX
-      const centerY = state.animPadY + state.animPanY + centerRow * metrics.lineH + w.focusDy
-      x = centerXPos + (baseX - centerXPos) * zoomScale
-      y = centerY + (baseY - centerY) * zoomScale
-    }
-    tmpPos.x = x
-    tmpPos.y = y
-    tmpPos.s = fontScale
+    tmpPos.x = state.animPadX + w.animX
+    tmpPos.y = state.animPadY + state.animPanY + w.animY * metrics.lineH + w.focusDy + w.baselineShift * metrics.lineH
+    tmpPos.s = w.baseScale
     return tmpPos
   }
 
@@ -267,53 +224,6 @@ export function createRenderer(state: RenderState) {
     )
   }
 
-  function drawWord(w: Word) {
-    const pos = computeWordPosition(w)
-    if (w.imageUrl) maybePreloadImage(w, pos)
-    if (!isWordVisible(w, pos)) return
-
-    if (w.imageUrl) {
-      drawWordImage(w, pos)
-      return
-    }
-
-    // hover highlight
-    const isHover = state.hoveredSentence != null && w.sentenceIndex === state.hoveredSentence
-    const isDimmed = !isHover && state.hoveredSentence != null
-
-    // Redact style: draw rect and return early
-    if (isDimmed && state.focusStyle === 'redact') {
-      ctx.fillStyle = state.theme.redacted
-      const width = Math.max(1, w.pixelWidth) * pos.s
-      ctx.fillRect(pos.x, pos.y + 2 * pos.s, width - 2 * pos.s, metrics.lineH * pos.s - 4 * pos.s)
-      ctx.fillStyle = state.theme.text
-      return
-    }
-
-    // Set font based on scale/style
-    if (pos.s > state.scaleEps || w.fontStyle !== 'normal' || w.fontWeight !== 'normal') {
-      setFont(fontForScale(pos.s, w.fontStyle, w.fontWeight))
-    } else {
-      setFont(state.fontString)
-    }
-
-    // Set alpha based on focus style
-    if (isDimmed) {
-      if (state.focusStyle === 'gray') {
-        ctx.globalAlpha = 0.2
-      }
-    }
-
-    ctx.fillText(w.displayText, pos.x, pos.y)
-
-    // Reset alpha if changed
-    if (isDimmed && state.focusStyle !== 'none') {
-      ctx.globalAlpha = 1
-    }
-    // Font reset handled by setFont logic in next iteration
-    
-  }
-
   function wordUnder(px: number, py: number): Word | null {
     const words = state.getVisibleWords()
     // Use viewport culling to limit search (click can only hit visible words)
@@ -322,7 +232,7 @@ export function createRenderer(state: RenderState) {
       const w = words[i]
       const { x, y, s } = computeWordPosition(w)
       // Text widths are measured at baseScale; image dimensions are unscaled.
-      const width = wordWidth(w) * (w.imageUrl ? s : w.animScale)
+      const width = wordWidth(w) * (w.imageUrl ? s : 1)
       const height = wordHeight(w) * s
 
       if (x <= px && px <= x + width && y <= py && py <= y + height) return w
@@ -331,7 +241,6 @@ export function createRenderer(state: RenderState) {
   }
 
   return {
-    drawWord,
     drawWordPlain,
     drawWordRedactRect,
     wordUnder,

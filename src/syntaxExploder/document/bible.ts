@@ -1,10 +1,8 @@
-import type { Word, WordMeta, DocumentModel } from './types'
-import { STOPWORDS } from './constants'
+import type { Word, DocumentModel } from './types'
 import { parseText } from './parser'
 
 // ─── Internal Helpers ──────────────────────────────────────────────────────
 
-const PUNCT_ONLY = /^[\p{P}]+$/u
 
 function extractUrl(raw: string): string | undefined {
   const match = raw.match(/https?:\/\/\S+/i)
@@ -73,7 +71,6 @@ export function splitByVerseNumber(text: string): string[] {
  */
 export function parseBibleText(text: string): DocumentModel {
   const words: Word[] = []
-  const metaById = new Map<string, WordMeta>()
   const wordsBySentence: Word[][] = []
 
   // Normalize quotes and strip footnote markers like [c], [d]
@@ -135,11 +132,8 @@ export function parseBibleText(text: string): DocumentModel {
         animX: 0,
         animY: 0,
         focusDy: 0,
-        targetScale: 1,
-        animScale: 1,
         pixelWidth: 0,
       })
-      metaById.set(id, { isStop: true, isPunct: false }) // Mark as "stop" so it dims in focus mode
       if (!wordsBySentence[verseIdx]) wordsBySentence[verseIdx] = []
       wordsBySentence[verseIdx].push(words[words.length - 1])
       tokenIndex++
@@ -148,9 +142,6 @@ export function parseBibleText(text: string): DocumentModel {
     // Add verse text tokens
     for (const token of tokens) {
       const id = `w${tokenIndex}`
-      const lower = token.raw.toLowerCase()
-      const isPunct = PUNCT_ONLY.test(token.raw)
-      const isStop = !isPunct && STOPWORDS.has(lower)
       const linkUrl = extractUrl(token.raw) ?? null
 
       words.push({
@@ -177,12 +168,9 @@ export function parseBibleText(text: string): DocumentModel {
         animX: 0,
         animY: 0,
         focusDy: 0,
-        targetScale: 1,
-        animScale: 1,
         pixelWidth: 0,
       })
 
-      metaById.set(id, { isStop, isPunct })
       if (!wordsBySentence[verseIdx]) wordsBySentence[verseIdx] = []
       wordsBySentence[verseIdx].push(words[words.length - 1])
       tokenIndex++
@@ -196,7 +184,6 @@ export function parseBibleText(text: string): DocumentModel {
 
   return { 
     words, 
-    metaById, 
     sentenceCount: finalSentenceCount, 
     wordsBySentence, 
     wordsByParagraph,

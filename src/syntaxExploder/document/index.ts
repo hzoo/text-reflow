@@ -1,5 +1,5 @@
 // Types
-export type { Word, DocumentModel, WordMeta } from './types'
+export type { Word, DocumentModel } from './types'
 
 // Constants
 export { SAMPLE_TEXTS, DEFAULT_TEXT } from './constants'

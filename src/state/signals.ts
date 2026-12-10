@@ -162,7 +162,6 @@ const readingPosition$ = signal<{ articleId: string | null; sentence: number | n
 export const globalSentence$ = computed(() => readingPosition$.value.sentence)
 export const firstWordY$ = signal<number>(0)
 export const sentenceCount$ = signal(1)
-export const sentenceOnlyMode$ = signal(false)
 export const layoutVersion$ = signal(0) // Bumped on layout for debug panel refresh
 
 const savedPositions = new Map(Object.entries(prefs.positions))

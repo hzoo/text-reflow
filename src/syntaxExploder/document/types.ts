@@ -29,18 +29,10 @@ export type Word = {
 
   // focus deformation
   focusDy: number
-  targetScale: number
-  animScale: number
-}
-
-export type WordMeta = {
-  isStop: boolean
-  isPunct: boolean
 }
 
 export type DocumentModel = {
   words: Word[]
-  metaById: Map<string, WordMeta>
   sentenceCount: number
   wordsBySentence: Word[][]
   wordsByParagraph: Word[][]

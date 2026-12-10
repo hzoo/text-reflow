@@ -92,7 +92,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
   const handleColorSchemeChange = () => applyTheme()
 
-  let onStateChange: ((beat: BeatId, focusStyle: FocusStyleId, sentence: number | null, total: number, sentenceOnlyMode: boolean) => void) | null = null
+  let onStateChange: ((beat: BeatId, focusStyle: FocusStyleId, sentence: number | null, total: number) => void) | null = null
   let     onLayout: (() => void) | null = null
   let onFrame: ((firstWordY: number) => void) | null = null
   let lastLayoutNotify = 0
@@ -101,7 +101,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let fontSize = fontSizing?.kind === 'manual' ? clampFontSize(fontSizing.size) : 18
   let autoFont = fontSizing?.kind === 'auto'
   let bottomReserve = 0 // Space to reserve at bottom (for HUD on mobile)
-  let sentenceOnlyMode = false // When true, only show current sentence (for mobile overflow)
   // Controls both vertical block alignment and sentence-following behavior
   let sentenceFollowMode: 'center' | 'reveal' = 'center'
   const defaultFontFamily = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace'
@@ -160,7 +159,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       stateDirty = true
       return
     }
-    onStateChange?.(beat, focusStyle, hoveredSentence, sentenceCountInScope, sentenceOnlyMode)
+    onStateChange?.(beat, focusStyle, hoveredSentence, sentenceCountInScope)
     stateDirty = false
   }
 
@@ -457,11 +456,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     addPerfSample('applyScopeMs', performance.now() - t0)
   }
 
-  /** Get words for a specific sentence */
-  function getSentenceWords(sentenceIndex: number): Word[] {
-    return model.wordsBySentence[sentenceIndex] || []
-  }
-
   function getSentenceRowBounds(sentence: number): { minRow: number; maxRow: number } {
     const local = sentence - sentenceOffset
     if (local >= 0 && local < sentenceMinRow.length) {
@@ -513,7 +507,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     imageCache,
     ensureImage: (url: string) => { ensureImage(url) },
     scaleEps: SCALE_EPS,
-    getSentenceWords,
     getVisibleWords: () => visibleWords,
     get animPadY() { return animPadY },
     get animPadX() { return animPadX },
@@ -527,7 +520,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
   internWidthTokens()
 
-  const { drawWord, drawWordPlain, drawWordRedactRect, wordUnder, beginFrame } = createRenderer(renderState)
+  const { drawWordPlain, drawWordRedactRect, wordUnder, beginFrame } = createRenderer(renderState)
 
   /** Calculate content bounds for given words */
   function getContentBounds(words: Word[]): { maxRow: number; maxX: number } {
@@ -558,7 +551,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       return
     }
 
-    sentenceOnlyMode = false
     const anchor = useAnchor ? captureLayoutAnchor() : null
 
     let bestSize = AUTO_FIT_MIN_PX
@@ -669,7 +661,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
           // Center sentence: snap (stable anchor)
           w.animX = w.targetX
           w.animY = w.targetY
-          w.animScale = w.targetScale
           continue
         }
 
@@ -680,7 +671,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         } else {
           w.animY = C + w.animY * R
         }
-        w.animScale = w.targetScale
       }
     }
 
@@ -719,7 +709,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     for (const w of visibleWords) {
       w.animX = w.targetX
       w.animY = w.targetY
-      w.animScale = w.targetScale
     }
   }
 
@@ -728,7 +717,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     for (const w of visibleWords) {
       w.animX = w.targetX
       w.animY = w.targetY
-      w.animScale = w.targetScale
     }
   }
 
@@ -854,28 +842,25 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (distY > 50) { // threshold: 50 lines
          w.animY = w.targetY
          w.animX = w.targetX
-         w.animScale = w.targetScale
-         active = true
+          active = true
          continue
       }
 
       const dCol = w.targetX - w.animX
       const dRow = w.targetY - w.animY
-      const dScale = w.targetScale - w.animScale
-      if (Math.abs(dCol) > EPS || Math.abs(dRow) > EPS || Math.abs(dScale) > EPS) active = true
+      if (Math.abs(dCol) > EPS || Math.abs(dRow) > EPS) active = true
       w.animX += dCol * k
       w.animY += dRow * k
-      w.animScale += dScale * k
     }
 
     // Snap words newly entering hot range (were outside prev, now inside)
     for (let i = start; i < Math.min(end, prevAnimStart); i++) {
       const w = words[i]
-      w.animX = w.targetX; w.animY = w.targetY; w.animScale = w.targetScale
+      w.animX = w.targetX; w.animY = w.targetY
     }
     for (let i = Math.max(start, prevAnimEnd); i < end; i++) {
       const w = words[i]
-      w.animX = w.targetX; w.animY = w.targetY; w.animScale = w.targetScale
+      w.animX = w.targetX; w.animY = w.targetY
     }
     prevAnimStart = start; prevAnimEnd = end
 
@@ -949,27 +934,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function stepFocus(dt: number): boolean {
     const k = -Math.expm1(LN_0_0001 * dt * focusSpeed)
-    const isMagnifyBeat = false
     let active = false
 
     const words = visibleWords
     // Find visible range with margin for focus animation
     const marginPx = HOT_RANGE_MARGIN_ROWS * metrics.lineH
     const { start, end } = findVisibleRange(words, renderState, marginPx)
-    const hoveredGlobal = hoveredSentenceGlobal()
-
-    // Animate words in hot range
     for (let i = start; i < end; i++) {
       const w = words[i]
-      const isHoveredSent = hoveredGlobal !== null && w.sentenceIndex === hoveredGlobal
-
-      // Update target scale (reduced from 1.8 to 1.35)
-      if (isMagnifyBeat && isHoveredSent) {
-        w.targetScale = 1.35
-      } else {
-        w.targetScale = 1.0
-      }
-
       const targetDy = sentenceYOffset(w.sentenceIndex)
       const dDy = targetDy - w.focusDy
       if (Math.abs(dDy) > EPS) active = true
@@ -979,11 +951,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     // Snap words newly entering focus hot range
     for (let i = start; i < Math.min(end, prevFocusStart); i++) {
       words[i].focusDy = sentenceYOffset(words[i].sentenceIndex)
-      words[i].targetScale = 1.0
     }
     for (let i = Math.max(start, prevFocusEnd); i < end; i++) {
       words[i].focusDy = sentenceYOffset(words[i].sentenceIndex)
-      words[i].targetScale = 1.0
     }
     prevFocusStart = start; prevFocusEnd = end
 
@@ -1038,56 +1008,43 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     const hoveredGlobal = hoveredSentenceGlobal()
 
-    // In sentence-only mode, only draw the current sentence
-    if (sentenceOnlyMode && hoveredGlobal !== null) {
-      const words = getSentenceWords(hoveredGlobal)
-      for (let i = 0; i < words.length; i++) drawWordPlain(words[i])
-    } else {
-      const words = visibleWords
-      // Binary search for visible range (with margin for smooth scroll)
-      const { start, end } = findVisibleRange(words, renderState, metrics.lineH * 2)
-      if (hoveredGlobal !== null && focusStyle !== 'none') {
-        if (focusStyle === 'highlight') {
-          // unfocused: normal color
-          for (let i = start; i < end; i++) {
-            const w = words[i]
-            if (w.sentenceIndex !== hoveredGlobal) drawWordPlain(w)
-          }
-          // focused: highlight color
-          ctx.fillStyle = theme.highlight
-          for (let i = start; i < end; i++) {
-            const w = words[i]
-            if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
-          }
-          ctx.fillStyle = theme.text
-        } else if (focusStyle === 'gray') {
-          ctx.globalAlpha = 0.2
-          for (let i = start; i < end; i++) {
-            const w = words[i]
-            if (w.sentenceIndex !== hoveredGlobal) drawWordPlain(w)
-          }
-          ctx.globalAlpha = 1
-          for (let i = start; i < end; i++) {
-            const w = words[i]
-            if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
-          }
-        } else if (focusStyle === 'redact') {
-          ctx.fillStyle = theme.redacted
-          for (let i = start; i < end; i++) {
-            const w = words[i]
-            if (w.sentenceIndex !== hoveredGlobal) drawWordRedactRect(w)
-          }
-          ctx.fillStyle = theme.text
-          for (let i = start; i < end; i++) {
-            const w = words[i]
-            if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
-          }
-        } else {
-          for (let i = start; i < end; i++) drawWord(words[i])
-        }
-      } else {
-        for (let i = start; i < end; i++) drawWordPlain(words[i])
+    const words = visibleWords
+    const { start, end } = findVisibleRange(words, renderState, metrics.lineH * 2)
+    if (hoveredGlobal !== null && focusStyle === 'highlight') {
+      for (let i = start; i < end; i++) {
+        const w = words[i]
+        if (w.sentenceIndex !== hoveredGlobal) drawWordPlain(w)
       }
+      ctx.fillStyle = theme.highlight
+      for (let i = start; i < end; i++) {
+        const w = words[i]
+        if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
+      }
+      ctx.fillStyle = theme.text
+    } else if (hoveredGlobal !== null && focusStyle === 'gray') {
+      ctx.globalAlpha = 0.2
+      for (let i = start; i < end; i++) {
+        const w = words[i]
+        if (w.sentenceIndex !== hoveredGlobal) drawWordPlain(w)
+      }
+      ctx.globalAlpha = 1
+      for (let i = start; i < end; i++) {
+        const w = words[i]
+        if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
+      }
+    } else if (hoveredGlobal !== null && focusStyle === 'redact') {
+      ctx.fillStyle = theme.redacted
+      for (let i = start; i < end; i++) {
+        const w = words[i]
+        if (w.sentenceIndex !== hoveredGlobal) drawWordRedactRect(w)
+      }
+      ctx.fillStyle = theme.text
+      for (let i = start; i < end; i++) {
+        const w = words[i]
+        if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
+      }
+    } else {
+      for (let i = start; i < end; i++) drawWordPlain(words[i])
     }
 
     if (animating) requestFrame()
@@ -1122,7 +1079,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     for (const w of visibleWords) {
       w.animX = w.targetX
       w.animY = w.targetY
-      w.animScale = w.targetScale
       w.focusDy = sentenceYOffset(w.sentenceIndex)
     }
 
@@ -1186,7 +1142,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       for (const w of visibleWords) {
         w.animX = w.targetX
         w.animY = w.targetY
-        w.animScale = w.targetScale
         w.focusDy = sentenceYOffset(w.sentenceIndex)
       }
     }
@@ -1229,7 +1184,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     setMoveSpeed: (value: number) => { moveSpeed = Math.max(0.2, Math.min(3, value)) },
     setPanSpeed: (value: number) => { panSpeed = Math.max(0.2, Math.min(3, value)) },
     setFocusSpeed: (value: number) => { focusSpeed = Math.max(0.2, Math.min(3, value)) },
-    isSentenceOnlyMode: () => sentenceOnlyMode,
     getModel: () => model,
     getGlobalSentence: hoveredSentenceGlobal,
     setSentence,
