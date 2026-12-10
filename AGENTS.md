@@ -2,7 +2,7 @@
 
 This program is like a camera rig for prose.
 
-- Desktop canvas mode is the tracking shot: keep one semantic sentence stable while everything else reflows around it.
+- Desktop canvas mode is the tracking shot: the sentence being read stays in the middle of the screen and everything else shifts around it, so the eyes never travel beyond the current sentence.
 - Mobile lite mode is the poster compositor: each page maximizes text size to fill the viewport without clipping.
 
 ## Real Problem
@@ -24,6 +24,8 @@ The focused unit should feel physically anchored while surrounding text adapts.
 
 - Focus sentence must remain deterministic during navigation.
 - Desktop reflow changes should preserve the focused sentence as the visual anchor.
+- Every desktop action animates smoothly at 60fps, including font, width, and zoom changes; nothing snaps or hitches.
+- Zooming out to see a whole long document keeps the focused sentence pinned and stays at 60fps.
 - Mobile must prioritize speed, legibility, and viewport efficiency over animation flourish.
 - Mobile controls should stay minimal and should not compete with the reading surface.
 - Layout/runtime decisions should reduce per-frame work and avoid unnecessary allocations.
