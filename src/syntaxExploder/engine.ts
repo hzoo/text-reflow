@@ -94,7 +94,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   let onStateChange: ((beat: BeatId, focusStyle: FocusStyleId, sentence: number | null, total: number) => void) | null = null
   let     onLayout: (() => void) | null = null
-  let onFrame: ((firstWordY: number) => void) | null = null
   let lastLayoutNotify = 0
   const LAYOUT_NOTIFY_THROTTLE = 200 // ms
   let maxContentWidth = maxWidthOverride ?? 720
@@ -248,6 +247,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let moveSpeed = 1
   let panSpeed = 1
   let focusSpeed = 1
+  const DIM_ALPHA = 0.35
+  const focusFade = new Map<number, number>()
   let fullFocusPush = false
 
   function applyDPR() {
@@ -596,13 +597,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         anchorScreenY = metrics.padY + centerWord.targetY * metrics.lineH + panY
       }
     }
-    return { anchorSentence, anchorScreenY, oldLineH: metrics.lineH, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
+    return { anchorSentence, anchorScreenY, oldLineH: metrics.lineH, oldFontSize: fontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
   }
 
   function layoutCurrentBeat(invalidateLayout = true, useAnchor = false, anchor = useAnchor ? captureLayoutAnchor() : null) {
     const t0 = performance.now()
-    const { anchorScreenY, anchorSentence, oldLineH, oldAnimPanY, oldAnimPadY } = anchor ??
-      { anchorScreenY: null, anchorSentence: null, oldLineH: metrics.lineH, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
+    const { anchorScreenY, anchorSentence, oldLineH, oldFontSize, oldAnimPanY, oldAnimPadY } = anchor ??
+      { anchorScreenY: null, anchorSentence: null, oldLineH: metrics.lineH, oldFontSize: fontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
 
     measureFont()
     
@@ -615,8 +616,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     
     // Update vertical padding using cached maxRow (no re-scan)
     updateVerticalPadding()
-
-    const lineHChanged = Math.abs(oldLineH - metrics.lineH) > 0.5
 
     // AFTER: Restore anchor position (stable focus), otherwise center
     if (anchorScreenY != null && anchorSentence != null) {
@@ -632,47 +631,16 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       updatePanForSentence()
     }
 
-    // Rebase animY: preserve on-screen position through metric changes.
-    // For font-size reflows, keep the focused sentence stable and avoid
-    // hard-to-follow horizontal shuffles by snapping X for non-focused words.
     if (useAnchor && oldLineH > 0 && metrics.lineH > 0) {
-      const R = oldLineH / metrics.lineH
-      const C = (oldAnimPadY + oldAnimPanY - metrics.padY - panY) / metrics.lineH
-      const focusGlobal = hoveredSentenceGlobal()
-      let focusCenterRow: number | null = null
-      if (lineHChanged && focusGlobal != null) {
-        const { minRow, maxRow } = getSentenceRowBounds(focusGlobal)
-        if (minRow !== Infinity) focusCenterRow = (minRow + maxRow + 1) / 2
-      }
-      const REFLOW_ANIM_ROW_RADIUS = 14
-
-      // C rebases words against the new camera. Commit both vertical offsets
-      // now so a separate padding animation can't move the anchor again.
+      const rowScale = oldLineH / metrics.lineH
+      const rowShift = (oldAnimPadY + oldAnimPanY - metrics.padY - panY) / metrics.lineH
+      const xScale = fontSize / oldFontSize
       animPadY = metrics.padY
       animPanY = panY
-      if (lineHChanged) animPadX = metrics.padX
-
       for (let i = 0, len = visibleWords.length; i < len; i++) {
         const w = visibleWords[i]
-        if (!lineHChanged) {
-          w.animY = C + w.animY * R
-          continue
-        }
-
-        if (focusGlobal != null && w.sentenceIndex === focusGlobal) {
-          // Center sentence: snap (stable anchor)
-          w.animX = w.targetX
-          w.animY = w.targetY
-          continue
-        }
-
-        // Reflow animation: vertical-only glide near focus; snap farther away.
-        w.animX = w.targetX
-        if (focusCenterRow != null && Math.abs(w.targetY - focusCenterRow) > REFLOW_ANIM_ROW_RADIUS) {
-          w.animY = w.targetY
-        } else {
-          w.animY = C + w.animY * R
-        }
+        w.animY = rowShift + w.animY * rowScale
+        w.animX *= xScale
       }
     }
 
@@ -705,6 +673,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function snapToTargets() {
+    settleFocusFade()
     animPadY = metrics.padY
     animPadX = metrics.padX
     animPanY = panY
@@ -930,7 +899,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function drawLineBars(words: Word[], start: number, end: number, focused: number | null, alpha: number) {
     const lineH = metrics.lineH
     const thin = Math.min(lineH * 0.85, Math.max(lineH * 0.3, 0.8 / animZoom))
-    const dimmed = focused !== null && focusStyle !== 'none' ? 0.25 : 0.55
+    const dimmed = focused !== null && focusStyle !== 'none' ? 0.3 : 0.55
     let i = start
     while (i < end) {
       const first = words[i]
@@ -1037,7 +1006,54 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
     prevFocusStart = start; prevFocusEnd = end
 
+    const focused = hoveredSentenceGlobal()
+    if (focused !== null && !focusFade.has(focused)) focusFade.set(focused, 0)
+    const rise = -Math.expm1(-dt * focusSpeed / 0.04)
+    const fall = -Math.expm1(-dt * focusSpeed / 0.075)
+    for (const [sentence, amount] of focusFade) {
+      if (sentence === focused) {
+        if (amount < 1 - EPS) active = true
+        focusFade.set(sentence, amount > 0.995 ? 1 : amount + (1 - amount) * rise)
+      } else if (amount < 0.01) {
+        active = true
+        focusFade.delete(sentence)
+      } else {
+        active = true
+        focusFade.set(sentence, amount - amount * fall)
+      }
+    }
+
     return active
+  }
+
+  function settleFocusFade() {
+    focusFade.clear()
+    const focused = hoveredSentenceGlobal()
+    if (focused !== null) focusFade.set(focused, 1)
+  }
+
+  function drawSentenceRun(words: Word[], from: number, to: number, amount: number, alpha: number) {
+    if (focusStyle === 'gray') {
+      ctx.globalAlpha = alpha * (DIM_ALPHA + (1 - DIM_ALPHA) * amount)
+      for (let i = from; i < to; i++) drawWordPlain(words[i])
+      return
+    }
+    if (amount < 1) {
+      ctx.globalAlpha = alpha * (1 - amount)
+      if (focusStyle === 'redact') {
+        ctx.fillStyle = theme.redacted
+        for (let i = from; i < to; i++) drawWordRedactRect(words[i])
+        ctx.fillStyle = theme.text
+      } else {
+        for (let i = from; i < to; i++) drawWordPlain(words[i])
+      }
+    }
+    if (amount > 0) {
+      ctx.globalAlpha = alpha * amount
+      if (focusStyle === 'highlight') ctx.fillStyle = theme.highlight
+      for (let i = from; i < to; i++) drawWordPlain(words[i])
+      ctx.fillStyle = theme.text
+    }
   }
 
   function clear() {
@@ -1062,6 +1078,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const onResize = () => {
     applyDPR()
     layoutForSettings(true)
+    updatePanForSentence()
     notifyStateChange()
   }
 
@@ -1106,56 +1123,24 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (textAlpha < 1) drawLineBars(words, start, end, hoveredGlobal, 1 - textAlpha)
 
     if (textAlpha > 0) {
-      ctx.globalAlpha = textAlpha
-      if (hoveredGlobal !== null && focusStyle === 'highlight') {
-        for (let i = start; i < end; i++) {
-          const w = words[i]
-          if (w.sentenceIndex !== hoveredGlobal) drawWordPlain(w)
-        }
-        ctx.fillStyle = theme.highlight
-        for (let i = start; i < end; i++) {
-          const w = words[i]
-          if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
-        }
-        ctx.fillStyle = theme.text
-      } else if (hoveredGlobal !== null && focusStyle === 'gray') {
-        ctx.globalAlpha = 0.2 * textAlpha
-        for (let i = start; i < end; i++) {
-          const w = words[i]
-          if (w.sentenceIndex !== hoveredGlobal) drawWordPlain(w)
-        }
+      if (hoveredGlobal === null || focusStyle === 'none') {
         ctx.globalAlpha = textAlpha
-        for (let i = start; i < end; i++) {
-          const w = words[i]
-          if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
-        }
-      } else if (hoveredGlobal !== null && focusStyle === 'redact') {
-        ctx.fillStyle = theme.redacted
-        for (let i = start; i < end; i++) {
-          const w = words[i]
-          if (w.sentenceIndex !== hoveredGlobal) drawWordRedactRect(w)
-        }
-        ctx.fillStyle = theme.text
-        for (let i = start; i < end; i++) {
-          const w = words[i]
-          if (w.sentenceIndex === hoveredGlobal) drawWordPlain(w)
-        }
-      } else {
         for (let i = start; i < end; i++) drawWordPlain(words[i])
+      } else {
+        let from = start
+        while (from < end) {
+          const sentence = words[from].sentenceIndex
+          let to = from + 1
+          while (to < end && words[to].sentenceIndex === sentence) to++
+          drawSentenceRun(words, from, to, focusFade.get(sentence) ?? 0, textAlpha)
+          from = to
+        }
       }
+      ctx.globalAlpha = 1
     }
     ctx.restore()
 
     if (animating) requestFrame()
-
-    // Notify frame progress (for DOM syncing)
-    if (onFrame) {
-      const firstWord = model.words[0]
-      if (firstWord) {
-        const y = animPadY + firstWord.animY * metrics.lineH + animPanY
-        onFrame(animZoom < 0.98 ? -Infinity : y)
-      }
-    }
   }
 
   function start(initialSentence?: number) {
@@ -1181,6 +1166,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       w.focusDy = sentenceYOffset(w.sentenceIndex)
     }
 
+    settleFocusFade()
     running = true
     needsRedraw = true
     notifyStateChange()
@@ -1235,6 +1221,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     hoveredSentence = clampIndex(index, sentenceCountInScope)
     updatePanForSentence()
     if (opts.snap) {
+      settleFocusFade()
       animPadY = metrics.padY
       animPadX = metrics.padX
       animPanY = panY
@@ -1301,6 +1288,5 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }),
     set onStateChange(fn: typeof onStateChange) { onStateChange = fn },
     set onLayout(fn: typeof onLayout) { onLayout = fn },
-    set onFrame(fn: typeof onFrame) { onFrame = fn },
   }
 }

@@ -12,14 +12,14 @@ function withCanvas(source: string, run: (fixture: {
   click: (x: number, y: number) => void
   images: TestImage[]
   drawnImages: { width: number; height: number }[]
-  drawnText: { text: string; x: number; y: number }[]
+  drawnText: { text: string; x: number; y: number; alpha: number }[]
   openedUrls: string[]
   scales: number[]
   bars: { x: number; y: number; width: number; height: number }[]
 }) => void) {
   const images: TestImage[] = []
   const drawnImages: { width: number; height: number }[] = []
-  const drawnText: { text: string; x: number; y: number }[] = []
+  const drawnText: { text: string; x: number; y: number; alpha: number }[] = []
   const openedUrls: string[] = []
   const scales: number[] = []
   const bars: { x: number; y: number; width: number; height: number }[] = []
@@ -38,6 +38,7 @@ function withCanvas(source: string, run: (fixture: {
   }
   const context = {
     font: '',
+    globalAlpha: 1,
     measureText(text: string) {
       const fontSize = Number(this.font.match(/(\d+)px/)?.[1] ?? 18)
       const narrowCharacters = text.split('i').length - 1
@@ -46,7 +47,7 @@ function withCanvas(source: string, run: (fixture: {
     setTransform() {}, save() {}, restore() {}, clearRect() {}, strokeRect() {}, translate() {},
     scale(x: number) { scales.push(x) },
     fillRect(x: number, y: number, width: number, height: number) { bars.push({ x, y, width, height }) },
-    fillText(text: string, x: number, y: number) { drawnText.push({ text, x, y }) },
+    fillText(text: string, x: number, y: number) { drawnText.push({ text, x, y, alpha: this.globalAlpha }) },
     drawImage(_image: unknown, _x: number, _y: number, width: number, height: number) {
       drawnImages.push({ width, height })
     },
@@ -249,5 +250,62 @@ test('the overview shrinks a long document to bars and a click there moves the f
     engine.toggleOverview()
     for (let i = 0; i < 200; i++) flushFrame()
     expect(scales.at(-1)).toBe(1)
+  })
+})
+
+test('stepping to the next sentence fades the focus across instead of cutting', () => {
+  withCanvas('First sentence here. Second sentence there.', ({ engine, flushFrame, drawnText }) => {
+    const alphaOf = (text: string) => drawnText.findLast(entry => entry.text === text)!.alpha
+    flushFrame()
+    expect(alphaOf('First ')).toBe(1)
+    const dimmed = alphaOf('Second ')
+    expect(dimmed).toBeLessThan(0.5)
+
+    engine.nextSentence()
+    flushFrame()
+    expect(alphaOf('First ')).toBeGreaterThan(dimmed)
+    expect(alphaOf('First ')).toBeLessThan(1)
+    expect(alphaOf('Second ')).toBeGreaterThan(dimmed)
+    expect(alphaOf('Second ')).toBeLessThan(1)
+
+    for (let i = 0; i < 200; i++) flushFrame()
+    expect(alphaOf('First ')).toBe(dimmed)
+    expect(alphaOf('Second ')).toBe(1)
+  })
+})
+
+test('a font size change lets rewrapped words travel to their new places', () => {
+  const source = Array.from({ length: 12 }, (_, index) => `Sentence ${index} has several plain words inside it.`).join(' ')
+  withCanvas(source, ({ engine, flushFrame, drawnText }) => {
+    engine.commit({ fontSizing: { kind: 'manual', size: 20 } })
+    for (let i = 0; i < 200; i++) flushFrame()
+
+    drawnText.length = 0
+    engine.commit({ fontSizing: { kind: 'manual', size: 26 } })
+    flushFrame()
+    const firstFrame = drawnText.map(entry => entry.x)
+    for (let i = 0; i < 300; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const settled = drawnText.map(entry => entry.x)
+    const travelling = firstFrame.filter((x, index) => Math.abs(x - settled[index]) > 1).length
+    expect(travelling).toBeGreaterThan(10)
+  })
+})
+
+test('resizing the window brings the focused sentence back to the middle', () => {
+  const source = Array.from({ length: 40 }, (_, index) => `Sentence ${index} fills a line of its own here.`).join('\n')
+  withCanvas(source, ({ flushFrame, focusSentence, resize, drawnText }) => {
+    focusSentence(20)
+    flushFrame()
+    resize(1024, 400)
+    for (let i = 0; i < 300; i++) flushFrame()
+    drawnText.length = 0
+    resize(1024, 400)
+    flushFrame()
+    const focused = drawnText.filter(entry => entry.alpha === 1).map(entry => entry.y)
+    const middle = (Math.min(...focused) + Math.max(...focused)) / 2
+    expect(Math.abs(middle - 200)).toBeLessThan(30)
   })
 })
