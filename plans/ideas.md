@@ -87,3 +87,9 @@ Ideas 19, 24, 29 and the heading parts of 20 share one prerequisite: a margin tr
 - A touch tap in the overview likely both toggles the menu and moves focus (`useEngineInput.ts:172-175`).
 - Links are clickable with no cursor change.
 - `r`, `e`, `z`, `i`/`m` are shown nowhere; Home, End, PageUp, PageDown and Space are unbound.
+
+## Built from this list (2026-12-10)
+
+4 (focus cross-fade), 18 (search), 19 (margin heading, as a DOM element with the outline on hover), 20 (back stack on Backspace, without the camera pull-back), 22 (click to focus), 23 (paragraph and heading keys). Also: key-repeat guard, Esc leaves the overview, pinch over the menu, link cursor, a Keys tab in the menu.
+
+Known and not fixed: a document whose headings carry running numbers ("## Section 1", "## Section 2") can be mistaken for Bible verses by `detectBibleVerses` and collapse into a few giant sentences. This predates the work above.

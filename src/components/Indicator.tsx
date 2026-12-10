@@ -48,7 +48,8 @@ export function CenterIndicator({ atEnd, current, total }: CenterIndicatorProps)
         r to restart
       </div>
       <div class="flex items-center gap-2">
-        <div class="text-[10px] text-hint">↑↓</div>
+        <div class="text-[10px] text-hint max-sm:hidden">? keys</div>
+        <div class="text-[10px] text-hint sm:hidden">↑↓</div>
         <div
           class={`
             py-1 px-3

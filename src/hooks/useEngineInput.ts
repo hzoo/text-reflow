@@ -2,6 +2,7 @@ import { useEffect } from 'preact/hooks'
 import type { createEngine } from '../syntaxExploder/engine'
 import {
   controlsOpen$,
+  activeTab$,
   fontSize$,
   setManualFontSize,
   searchOpen$,
@@ -107,7 +108,11 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (key === 'i' || key === 'm') { e.preventDefault(); deps.openInput() }
         else if (key === '=' || key === '+') setManualFontSize(fontSize$.peek() + 2)
         else if (key === '-') setManualFontSize(fontSize$.peek() - 2)
-        else if (key === '?') controlsOpen$.value = !controlsOpen$.value
+        else if (key === '?') {
+          const showing = controlsOpen$.value && activeTab$.value === 'keys'
+          activeTab$.value = 'keys'
+          controlsOpen$.value = !showing
+        }
         else if (e.key === 'Escape') {
           if (controlsOpen$.value) controlsOpen$.value = false
           else if (searchOpen$.value) searchOpen$.value = false

@@ -98,7 +98,7 @@ export const isMobile = () => window.innerWidth <= 600
 migrateOldStorage()
 
 // Core signals
-export type TabId = 'style' | 'library'
+export type TabId = 'style' | 'library' | 'keys'
 
 export const text$ = computed(() => activeEntry$.value?.content ?? DEFAULT_TEXT)
 

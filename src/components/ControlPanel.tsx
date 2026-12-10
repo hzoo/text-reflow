@@ -16,6 +16,7 @@ import {
   toggleAutoFont,
   debug$,
   READER_FONT,
+  READER_WIDTH,
   isMobile,
   liteMode$,
   liteVariant$,
@@ -92,7 +93,8 @@ export function ControlPanel() {
         <div class="flex items-center justify-between p-3 border-b border-hud-border/5">
           <div class="flex gap-2 p-1 ml-1">
             <TabButton id="style" label="Style" />
-            <TabButton id="library" label="History" />
+            <TabButton id="library" label="Library" />
+            {!mobile && <TabButton id="keys" label="Keys" />}
           </div>
           <button 
             onClick={() => { controlsOpen$.value = false }}
@@ -106,25 +108,20 @@ export function ControlPanel() {
         <div class={`flex-1 overflow-auto custom-scrollbar ${mobile ? 'p-5 pt-4' : 'p-6'}`}>
           {activeTab === 'style' && <StyleTab />}
           {activeTab === 'library' && <HistoryTab urlRef={urlRef} onLoadUrl={handleLoadUrl} />}
+          {activeTab === 'keys' && <KeysTab />}
         </div>
 
         {showFooter && (
           <div class="p-4 border-t border-hud-border/5 flex items-center justify-between px-6 bg-btn-bg/10">
             <div class="flex gap-4">
               <FooterToggle 
-                label="Debug" 
-                active={debug$.value} 
-                onClick={() => { debug$.value = !debug$.value }} 
-              />
-              <FooterToggle 
-                label="Spread" 
-                kbd="F"
+                label="Space around focus" 
                 active={fullPush$.value} 
                 onClick={() => { fullPush$.value = !fullPush$.value }} 
               />
             </div>
-            <div class="text-[11px] text-muted/80 font-medium italic" style={{ fontFamily: READER_FONT }}>
-              Esc to close
+            <div class="text-[11px] text-muted font-medium">
+              ? keys · esc close
             </div>
           </div>
         )}
@@ -162,13 +159,13 @@ function StyleTab() {
     <div class="flex flex-col gap-6">
       <section class="grid grid-cols-2 gap-4 items-end">
         <div class="flex flex-col gap-2">
-          <Label kbd="1/2">Layout</Label>
+          <Label kbd="1 2">Indent</Label>
           <div class="bg-btn-bg/80 p-1.5 rounded-xl flex justify-center border border-hud-border/10 shadow-inset">
             <LayoutPicker value={beat$.value} onChange={(v) => { beat$.value = v }} />
           </div>
         </div>
         <div class="flex flex-col gap-2">
-          <Label kbd="V">View</Label>
+          <Label kbd="V">Show</Label>
           <div class="bg-btn-bg/80 p-1.5 rounded-xl flex justify-center border border-hud-border/10 shadow-inset">
             <ViewPicker value={viewMode$.value} onChange={setViewMode} />
           </div>
@@ -176,21 +173,21 @@ function StyleTab() {
       </section>
 
       <section class="flex flex-col gap-2">
-        <Label kbd="F">Focus Style</Label>
+        <Label kbd="F">Focus</Label>
         <div class="bg-btn-bg/80 p-1.5 rounded-xl border border-hud-border/10 shadow-inset">
           <FocusPicker value={focusStyle$.value} onChange={(v) => { focusStyle$.value = v }} />
         </div>
       </section>
 
       <section class="grid grid-cols-[1fr_1fr_auto] gap-4 items-end">
-        <ScrubberGroup label="Size" kbd="-/=" centered>
-          <Scrubber min={10} max={128} step={1} value={fontSize$.value} defaultValue={18} onChange={setManualFontSize} />
+        <ScrubberGroup label="Size" kbd="− +" centered>
+          <Scrubber min={10} max={128} step={1} value={fontSize$.value} defaultValue={24} onChange={setManualFontSize} />
         </ScrubberGroup>
         <ScrubberGroup label="Width" centered>
-          <Scrubber min={200} max={4000} step={50} value={maxWidth$.value} defaultValue={720} onChange={(v) => { maxWidth$.value = v }} />
+          <Scrubber min={200} max={Math.max(800, Math.ceil(window.innerWidth / 50) * 50)} step={20} value={maxWidth$.value} defaultValue={READER_WIDTH} onChange={(v) => { maxWidth$.value = v }} />
         </ScrubberGroup>
         <div class="flex flex-col gap-2 items-center">
-          <span class="text-[11px] font-bold text-muted/80 text-center italic" style={{ fontFamily: READER_FONT }}>Auto</span>
+          <span class="text-[11px] font-bold text-muted/80 text-center italic" style={{ fontFamily: READER_FONT }}>Fit</span>
           <button
             onClick={toggleAutoFont}
             class={`w-10 h-8 rounded-full border-2 transition-all flex items-center justify-center ${
@@ -198,7 +195,7 @@ function StyleTab() {
                 ? 'bg-accent border-accent text-bg shadow-md'
                 : 'bg-btn-bg border-hud-border text-muted hover:border-accent/30 shadow-inset'
             }`}
-            title="Auto Fit Font"
+            title="Pick the largest size that fits the screen"
           >
             <div class={`w-2.5 h-2.5 rounded-full transition-all ${fontSizing$.value.kind === 'auto' ? 'bg-bg' : 'bg-muted/30'}`} />
           </button>
@@ -343,14 +340,14 @@ function HistoryTab({ urlRef, onLoadUrl }: any) {
           </div>
         ))}
         {entries.length === 0 && (
-          <div class="py-12 text-center text-muted text-xs italic opacity-40">
-            Empty history
+          <div class="py-12 text-center text-muted text-xs">
+            Nothing saved yet
           </div>
         )}
       </div>
 
       <div class="mt-4 pt-6 border-t border-hud-border/5 flex flex-col gap-3">
-        <Label kbd="I">Load Article</Label>
+        <Label kbd="I">Add an article</Label>
         <div class="flex gap-2">
           <input
             ref={urlRef}
@@ -361,8 +358,8 @@ function HistoryTab({ urlRef, onLoadUrl }: any) {
           />
           <Button onClick={onLoadUrl} class="h-10 px-5 rounded-2xl bg-accent/10 text-accent font-bold border-none hover:bg-accent hover:text-bg">Load</Button>
         </div>
-        <div class="text-[10px] text-muted/40 px-1 italic">
-          Paste URLs or text anywhere to load. Fetches via{' '}
+        <div class="text-[11px] text-muted px-1 leading-relaxed">
+          Or close this and paste a link or text anywhere, or drop a .md or .txt file. Links are fetched through{' '}
           <a
             class="underline decoration-muted/30 hover:decoration-accent/40 hover:text-accent transition-colors"
             href="https://jina.ai/reader/"
@@ -379,12 +376,83 @@ function HistoryTab({ urlRef, onLoadUrl }: any) {
   )
 }
 
+const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
+  {
+    title: 'Read',
+    rows: [
+      ['↓  J  Space', 'Next sentence'],
+      ['↑  K', 'Previous sentence'],
+      ['→  L', 'Next paragraph'],
+      ['←  H', 'Start of paragraph, then previous'],
+      [']  [', 'Next or previous heading'],
+      ['Click', 'Read from that sentence'],
+      ['Backspace', 'Back to where you were'],
+      ['R  E', 'Start or end of the text'],
+    ],
+  },
+  {
+    title: 'Find',
+    rows: [
+      ['/  ⌘F', 'Find in the text'],
+      ['Enter  N', 'Next match'],
+      ['⇧Enter  ⇧N', 'Previous match'],
+    ],
+  },
+  {
+    title: 'See',
+    rows: [
+      ['Pinch  Z', 'Zoom out to the whole text'],
+      ['Click', 'When zoomed out, jump there'],
+      ['+  −', 'Larger or smaller text'],
+      ['F', 'How the sentence you are reading stands out'],
+      ['V', 'Whole text or one paragraph'],
+      ['1  2', 'Plain or indented paragraphs'],
+      ['Left edge', 'Hover for the outline'],
+    ],
+  },
+  {
+    title: 'Add text',
+    rows: [
+      ['⌘V', 'Paste a link or text anywhere'],
+      ['Drop', 'A .md or .txt file'],
+      ['I', 'Your library'],
+    ],
+  },
+]
+
+function KeysTab() {
+  return (
+    <div class="flex flex-col gap-5">
+      {KEY_GROUPS.map(group => (
+        <section key={group.title} class="flex flex-col gap-1.5">
+          <Label>{group.title}</Label>
+          <dl class="m-0 grid grid-cols-[6.5rem_1fr] gap-x-4 gap-y-1.5 items-baseline">
+            {group.rows.map(([keys, action]) => (
+              <>
+                <dt class="text-[11px] font-mono text-accent">{keys}</dt>
+                <dd class="m-0 text-[13px] text-accent/80 leading-snug">{action}</dd>
+              </>
+            ))}
+          </dl>
+        </section>
+      ))}
+      <button
+        type="button"
+        onClick={() => { debug$.value = !debug$.value }}
+        class="self-start text-[11px] text-muted hover:text-accent underline decoration-muted/40 cursor-pointer"
+      >
+        {debug$.value ? 'Hide' : 'Show'} layout diagnostics
+      </button>
+    </div>
+  )
+}
+
 function Label({ children, kbd }: { children: any; kbd?: string }) {
   return (
     <div class="flex items-center gap-2 px-0.5">
       <span class="text-[13px] font-bold text-accent italic opacity-80" style={{ fontFamily: READER_FONT }}>{children}</span>
       {kbd && (
-        <span class="text-[9px] font-mono text-accent/40 font-black bg-btn-bg px-1.5 rounded uppercase tracking-tighter">
+        <span class="text-[10px] font-mono text-accent/70 bg-btn-bg px-1.5 py-0.5 rounded">
           {kbd}
         </span>
       )}
@@ -398,9 +466,7 @@ function ScrubberGroup({ label, children, kbd, centered }: { label: string; chil
       <div class={`flex items-center gap-1.5 px-0.5 ${centered ? 'justify-center' : 'justify-between'}`}>
         <span class="text-[12px] font-bold text-accent italic opacity-70" style={{ fontFamily: READER_FONT }}>{label}</span>
         {kbd && (
-          <div class="flex gap-1 opacity-30">
-            <span class="text-[9px] font-mono font-black bg-btn-bg px-1.5 rounded text-accent">[{kbd}]</span>
-          </div>
+          <span class="text-[10px] font-mono text-accent/70 bg-btn-bg px-1.5 py-0.5 rounded">{kbd}</span>
         )}
       </div>
       {children}

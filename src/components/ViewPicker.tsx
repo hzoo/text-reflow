@@ -3,8 +3,8 @@ import { Button } from './Button'
 type ViewMode = 'full' | 'paragraph'
 
 const VIEW_OPTIONS: { id: ViewMode; label: string }[] = [
-  { id: 'full', label: 'Full' },
-  { id: 'paragraph', label: 'Split' },
+  { id: 'full', label: 'All' },
+  { id: 'paragraph', label: 'One ¶' },
 ]
 
 interface ViewPickerProps {
