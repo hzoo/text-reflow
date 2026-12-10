@@ -13,7 +13,7 @@ Measured in headless Chrome at 1440×900, 8k and 100k words: frames during a pin
 
 ## Not built
 
-1. **Columns.** One 680px column zoomed far out is a thin strip, and a book does not fit on screen. Folding the overview into side-by-side columns would show a whole book at once. This changes where words sit, so it needs its own animated transition.
+1. **Columns.** One 680px column zoomed far out is a thin strip, and a book does not fit on screen. Folding the overview into side-by-side columns would show a whole book at once. This changes where words sit, so it needs its own animated transition. The natural split is by heading: each chapter or section becomes its own column (a card), laid side by side, and zooming in on one returns to the single reading column. A document with no headings would fold at a fixed height instead.
 2. **Whole lines as one string.** Between 5px and 7px every word is still drawn separately. Drawing settled lines as single strings is about 4× cheaper and only matters on very wide or very tall screens.
 3. **Readable skeleton.** Keep headings and each paragraph's first sentence legible in the overview while the rest becomes bars.
 4. **Touch pinch.** Two fingers on the canvas currently scrub sentences; pinch on a touch screen is not wired.
@@ -22,3 +22,7 @@ Measured in headless Chrome at 1440×900, 8k and 100k words: frames during a pin
 ## Where it lives
 
 `engine.ts`: `zoom` / `animZoom`, `pivotY`, `minZoom`, `setZoom`, `sentenceAt`, `drawLineBars`, and the transform in `frame`. `engine-render.ts` culls against `viewTop` / `viewBottom` so the visible range grows as the camera pulls back.
+
+## Renderer note
+
+Canvas 2D holds 60fps for everything above because at most a few thousand words are legible at once and the rest are bars. A GPU renderer (WebGPU, glyphs as instanced quads from an atlas) becomes worth building when the plane holds many documents and images at once with free panning in both directions, or more than about 10,000 legible words in motion. The layout would not change: it already produces a position per word, which is what an instance buffer wants.
