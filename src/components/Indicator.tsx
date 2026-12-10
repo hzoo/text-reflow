@@ -33,14 +33,14 @@ export function CenterIndicator({ atEnd, current, total }: CenterIndicatorProps)
   return (
     <div
       class="
-        fixed bottom-8 left-1/2 -translate-x-1/2 z-20
+        fixed bottom-4 right-4 z-20 flex flex-col items-end
         pointer-events-none
-        max-sm:bottom-auto max-sm:top-0
+        max-sm:bottom-auto max-sm:top-0 max-sm:right-auto max-sm:left-1/2 max-sm:-translate-x-1/2 max-sm:items-center
       "
     >
       <div
         class={`
-          mb-1 text-center text-[10px] text-hint
+          mb-1 text-[10px] text-hint
           transition-opacity duration-150
           ${atEnd ? 'opacity-100' : 'opacity-0'}
         `}
@@ -60,7 +60,6 @@ export function CenterIndicator({ atEnd, current, total }: CenterIndicatorProps)
         >
           {displayText}
         </div>
-        <div class="text-[10px] text-hint">←→</div>
       </div>
     </div>
   )

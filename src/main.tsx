@@ -23,7 +23,6 @@ import {
   document$,
   globalSentence$,
   setReadingSentence,
-  firstWordY$,
   sentenceCounts$,
   mapSentenceToParagraph,
   flushPrefs,
@@ -74,10 +73,6 @@ if (isLite) {
 
   engine.onLayout = () => {
     layoutVersion$.value++
-  }
-
-  engine.onFrame = (y) => {
-    firstWordY$.value = y
   }
 
   // Apply initial scope (after viewMode/para are set)
