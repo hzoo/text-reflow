@@ -109,16 +109,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const SCALE_EPS = 1.01
   const AUTO_FIT_MIN_PX = 10
   const AUTO_FIT_MAX_PX = 128
-  const SENTENCE_FIT_MIN_PX = 16
-  const SENTENCE_FIT_MAX_PX = 64
 
   // Cached font string to avoid allocation in hot loop
   let fontString = ''
   const fontCache = new Map<string, string>()
 
-  // Word width cache: keyed by `fontKey|displayText` (LRU-capped)
-  const WORD_WIDTH_CACHE_MAX = 25000
-  const wordWidthCache = new Map<string, number>()
+  const WIDTH_TABLE_MAX = 8
+  let widthIds = new Int32Array(0)
+  let widthTokenCount = 0
+  const widthTables = new Map<number, Float64Array>()
 
   // Performance timing metrics (exposed for HUD)
   // Rolling average over last N samples
@@ -139,21 +138,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return arr.reduce((a, b) => a + b, 0) / arr.length
   }
 
-  // Cached sentence metrics for O(1) lookups
-  type SentenceMetric = {
-    minRow: number
-    maxRow: number
-    centerX: number
-    centerRow: number
-  }
-  let sentenceMetrics: SentenceMetric[] = []
+  let sentenceMinRow = new Int32Array(0)
+  let sentenceMaxRow = new Int32Array(0)
 
-  // Metrics dirty checking
-  let metricsDirty = true
-  let lastFontSize = 0
-  let lastFontFamily = ''
-  let lastMaxWidth = 0
-  let lastModel: DocumentModel | null = null
 
   // Cached sentence centers for magnify mode
   const imageCache = new Map<string, ImageCacheEntry>()
@@ -164,22 +151,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let batchDepth = 0
   let stateDirty = false
   
-  // Background warming state
-  let backgroundTaskVersion = 0
-  let backgroundWarmTimer: ReturnType<typeof setTimeout> | null = null
-  let widthWarmComplete = false
-  let layoutUsesEstimatedWidths = false
   let warnedNonFiniteWidth = false
   let warnedNonFiniteLineH = false
 
-  function resetWidthWarm() {
-    widthWarmComplete = false
-    warnedNonFiniteWidth = false
-    warnedNonFiniteLineH = false
-    backgroundTaskVersion++
-    if (backgroundWarmTimer) clearTimeout(backgroundWarmTimer)
-    backgroundWarmTimer = null
-  }
 
   function notifyStateChange() {
     if (batchDepth > 0) {
@@ -241,7 +215,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       entry.naturalWidth = img.naturalWidth || 0
       entry.naturalHeight = img.naturalHeight || 0
       if (imageCache.get(url) !== entry) return
-      metricsDirty = true
       scheduleImageRelayout()
     }
     img.onerror = () => {
@@ -334,7 +307,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     // Layout width is in pixels (maxCols == maxWidthPx)
     const effective = Number.isFinite(effectiveMaxWidth) ? effectiveMaxWidth : 720
     const nextMaxCols = Math.max(200, Math.floor(effective))
-    if (nextMaxCols !== metrics.maxCols) metricsDirty = true
     metrics.maxCols = nextMaxCols
 
     // Center block horizontally
@@ -344,143 +316,52 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     updateVerticalPadding()
   }
 
-  function preWarmWidthCache(startSent: number, endSent: number) {
-    if (!metricsDirty && wordWidthCache.size > 0) return
-
-    const t0 = performance.now()
-    ctx.font = fontString
+  function internWidthTokens() {
     const words = model.words
-    const seen = new Set<string>()
-    
-    // Convert sentence range to word range
-    // O(1) if using wordsBySentence, or just iterate words if safer
-    // Let's iterate all words and filter by sentence index to be robust
-    // Actually, we can use the first word of startSent and last of endSent
-    
-    let startIndex = 0
-    let endIndex = words.length
-    
-    if (model.wordsBySentence[startSent] && model.wordsBySentence[startSent].length > 0) {
-      startIndex = model.wordsBySentence[startSent][0].tokenIndex
-    }
-    if (model.wordsBySentence[endSent] && model.wordsBySentence[endSent].length > 0) {
-      const s = model.wordsBySentence[endSent]
-      endIndex = s[s.length - 1].tokenIndex + 1
-    }
-    
-    // Clamp
-    startIndex = Math.max(0, startIndex)
-    endIndex = Math.min(words.length, endIndex)
-
-    for (let i = startIndex; i < endIndex; i++) {
+    const index = new Map<string, number>()
+    widthIds = new Int32Array(words.length)
+    for (let i = 0; i < words.length; i++) {
       const w = words[i]
-      if (w.imageUrl) continue
-      
-      const scaleSize = Math.max(1, Math.round(fontSize * w.baseScale))
-      const fontKey = `${w.fontStyle}|${w.fontWeight}|${scaleSize}`
-      const cacheKey = `${fontKey}|${w.displayText}`
-      
-      if (wordWidthCache.has(cacheKey)) continue
-      if (seen.has(cacheKey)) continue
-      seen.add(cacheKey)
-
-      // Measure
-      let font = fontCache.get(fontKey)
-      if (!font) {
-        const stylePart = w.fontStyle === 'normal' ? '' : w.fontStyle
-        const weightPart = w.fontWeight === 'normal' ? '' : w.fontWeight
-        font = `${stylePart} ${weightPart} ${scaleSize}px ${fontFamily}`.replace(/\s+/g, ' ').trim()
-        fontCache.set(fontKey, font)
+      const key = `${w.fontStyle}|${w.fontWeight}|${w.baseScale}|${w.displayText}`
+      let id = index.get(key)
+      if (id === undefined) {
+        id = index.size
+        index.set(key, id)
       }
-      ctx.font = font
-      const fullWidth = ctx.measureText(w.displayText).width
-      
-      let pixelWidth = fullWidth
-      if (w.baseScale > 1.03 && w.displayText.endsWith(' ')) {
-        const textWidth = ctx.measureText(w.displayText.trimEnd()).width
-        pixelWidth = textWidth + metrics.spaceW
-      }
-      
-      if (!Number.isFinite(pixelWidth) || pixelWidth <= 0) continue
-      wordWidthCache.set(cacheKey, pixelWidth)
-      if (wordWidthCache.size > WORD_WIDTH_CACHE_MAX) {
-        const oldest = wordWidthCache.keys().next().value
-        if (oldest !== undefined) wordWidthCache.delete(oldest)
-      }
-      
-      // Safety cap: 5ms for synchronous "Hot Zone" warming
-      if (performance.now() - t0 > 5) break 
+      widthIds[i] = id
     }
-    ctx.font = fontString
+    widthTokenCount = index.size
+    widthTables.clear()
   }
 
-  function scheduleBackgroundWarming(currentVersion: number, nextStartWordIndex: number) {
-    if (backgroundWarmTimer) clearTimeout(backgroundWarmTimer)
-    
-    backgroundWarmTimer = setTimeout(() => {
-      if (destroyed || currentVersion !== backgroundTaskVersion) {
-        backgroundWarmTimer = null
-        return
-      }
-      
-      const t0 = performance.now()
-      ctx.font = fontString
-      const words = model.words
-      let i = nextStartWordIndex
-      let count = 0
-      
-      // Process chunk with strict limits: max 5ms OR max 100 words
-      while (i < words.length && count < 100 && performance.now() - t0 < 5) {
-        const w = words[i]
-        i++
-        count++
-        if (w.imageUrl) continue
-        
-        const scaleSize = Math.max(1, Math.round(fontSize * w.baseScale))
-        const fontKey = `${w.fontStyle}|${w.fontWeight}|${scaleSize}`
-        const cacheKey = `${fontKey}|${w.displayText}`
-        
-        if (wordWidthCache.has(cacheKey)) continue
+  function widthTable(): Float64Array {
+    let table = widthTables.get(fontSize)
+    if (table) return table
+    table = new Float64Array(widthTokenCount)
+    widthTables.set(fontSize, table)
+    if (widthTables.size > WIDTH_TABLE_MAX) widthTables.delete(widthTables.keys().next().value!)
+    return table
+  }
 
-        let font = fontCache.get(fontKey)
-        if (!font) {
-          const stylePart = w.fontStyle === 'normal' ? '' : w.fontStyle
-          const weightPart = w.fontWeight === 'normal' ? '' : w.fontWeight
-          font = `${stylePart} ${weightPart} ${scaleSize}px ${fontFamily}`.replace(/\s+/g, ' ').trim()
-          fontCache.set(fontKey, font)
-        }
-        ctx.font = font
-        const fullWidth = ctx.measureText(w.displayText).width
-        
-        let pixelWidth = fullWidth
-        if (w.baseScale > 1.03 && w.displayText.endsWith(' ')) {
-          const textWidth = ctx.measureText(w.displayText.trimEnd()).width
-          pixelWidth = textWidth + metrics.spaceW
-        }
-        
-        if (!Number.isFinite(pixelWidth) || pixelWidth <= 0) continue
-        wordWidthCache.set(cacheKey, pixelWidth)
-        if (wordWidthCache.size > WORD_WIDTH_CACHE_MAX) {
-          const oldest = wordWidthCache.keys().next().value
-          if (oldest !== undefined) wordWidthCache.delete(oldest)
-        }
-      }
-      
-      // Schedule next chunk if not done
-      if (i < words.length) {
-        scheduleBackgroundWarming(currentVersion, i)
-      } else {
-        backgroundWarmTimer = null
-        if (!destroyed && currentVersion === backgroundTaskVersion) {
-          widthWarmComplete = true
-          // A layout can use estimates even when the needed widths were already cached.
-          if (layoutUsesEstimatedWidths) {
-            metricsDirty = true
-            layoutCurrentBeat(true, true)
-          }
-        }
-      }
-    }, 16) // Yield to main thread
+  function fontFor(w: Word): string {
+    const px = Math.max(1, Math.round(fontSize * w.baseScale))
+    const key = `${w.fontStyle}|${w.fontWeight}|${px}`
+    let font = fontCache.get(key)
+    if (!font) {
+      const stylePart = w.fontStyle === 'normal' ? '' : w.fontStyle
+      const weightPart = w.fontWeight === 'normal' ? '' : w.fontWeight
+      font = `${stylePart} ${weightPart} ${px}px ${fontFamily}`.replace(/\s+/g, ' ').trim()
+      fontCache.set(key, font)
+    }
+    return font
+  }
+
+  function measureWord(w: Word): number {
+    ctx.font = fontFor(w)
+    const width = w.baseScale > 1.03 && w.displayText.endsWith(' ')
+      ? ctx.measureText(w.displayText.trimEnd()).width + metrics.spaceW
+      : ctx.measureText(w.displayText).width
+    return Number.isFinite(width) && width > 0 ? width : 1
   }
 
   /** Update vertical padding using cached lastLayoutMaxRow */
@@ -495,285 +376,61 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function updateSentenceMetrics() {
-    // Allocation free if size unchanged
     const count = sentenceCountInScope
-    // Allocate array if size changed, otherwise reuse
-    if (sentenceMetrics.length !== count) {
-      sentenceMetrics = new Array(count)
+    if (sentenceMinRow.length !== count) {
+      sentenceMinRow = new Int32Array(count)
+      sentenceMaxRow = new Int32Array(count)
     }
-
-    // Initialize with defaults
-    for (let i = 0; i < count; i++) {
-      sentenceMetrics[i] = { minRow: Infinity, maxRow: -Infinity, centerX: 0, centerRow: 0 }
-    }
+    sentenceMinRow.fill(2147483647)
+    sentenceMaxRow.fill(-1)
 
     const words = visibleWords
-    const startOffset = sentenceOffset
-
-    // Single pass over words to accumulate bounds
     for (let i = 0; i < words.length; i++) {
       const w = words[i]
-      const localIndex = w.sentenceIndex - startOffset
-      if (localIndex < 0 || localIndex >= count) continue
-
-      const m = sentenceMetrics[localIndex]
-      
-      const span = w.imageH ? Math.max(1, Math.ceil(w.imageH / metrics.lineH)) : 1
-      const bottomRow = w.targetY + span - 1
-
-      if (w.targetY < m.minRow) m.minRow = w.targetY
-      if (bottomRow > m.maxRow) m.maxRow = bottomRow
+      const local = w.sentenceIndex - sentenceOffset
+      if (local < 0 || local >= count) continue
+      const bottomRow = w.targetY + wordRowSpan(w) - 1
+      if (w.targetY < sentenceMinRow[local]) sentenceMinRow[local] = w.targetY
+      if (bottomRow > sentenceMaxRow[local]) sentenceMaxRow[local] = bottomRow
     }
 
-    // Second pass for centers (requires bounds for rows, but X needs words)
-    // Actually we can do X in the first pass if we track minX/maxX?
-    // Let's do a more robust center calc:
-    // Center Row = (minRow + maxRow) / 2
-    // Center X = Average of word centers? Or (minX + maxX) / 2?
-    // The previous implementation used (minX + maxX) / 2. Let's replicate that.
-
-    // Re-initialize for X bounds
-    const xBounds = new Float32Array(count * 2) // [minX, maxX, minX, maxX...]
     for (let i = 0; i < count; i++) {
-      xBounds[i * 2] = Infinity
-      xBounds[i * 2 + 1] = -Infinity
-    }
-
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i]
-      const localIndex = w.sentenceIndex - startOffset
-      if (localIndex < 0 || localIndex >= count) continue
-
-      const base = localIndex * 2
-      if (w.targetX < xBounds[base]) xBounds[base] = w.targetX
-      const right = w.targetX + w.pixelWidth
-      if (right > xBounds[base + 1]) xBounds[base + 1] = right
-    }
-
-    // Finalize
-    for (let i = 0; i < count; i++) {
-      const m = sentenceMetrics[i]
-      if (m.minRow === Infinity) {
-        // Empty sentence
-        m.minRow = 0
-        m.maxRow = 0
-        m.centerX = 0
-        m.centerRow = 0
-      } else {
-        m.centerRow = (m.minRow + m.maxRow) / 2
-        const minX = xBounds[i * 2]
-        const maxX = xBounds[i * 2 + 1]
-        m.centerX = (minX + maxX) / 2
-      }
+      if (sentenceMaxRow[i] < 0) sentenceMinRow[i] = sentenceMaxRow[i] = 0
     }
   }
 
-  function updateWordCols() {
-    // Check dirty flags
-    if (!metricsDirty && 
-        fontSize === lastFontSize && 
-        fontFamily === lastFontFamily && 
-        maxContentWidth === lastMaxWidth && 
-        model === lastModel) {
-      return
-    }
-
-    lastFontSize = fontSize
-    lastFontFamily = fontFamily
-    lastMaxWidth = maxContentWidth
-    lastModel = model
-    metricsDirty = false
-    layoutUsesEstimatedWidths = false
-
+  function measureWords() {
     const t0 = performance.now()
     const words = visibleWords
+    const table = widthTable()
     const blockW = Number.isFinite(metrics.maxCols) ? metrics.maxCols : Math.max(200, window.innerWidth)
     const fallbackW = Math.max(1, Math.min(blockW, 360))
     const fallbackH = Math.max(metrics.lineH, Math.round(fallbackW * 0.6))
-    // Determine hot zone for updateWordCols
-    let hotStart = 0
-    let hotEnd = words.length
-    
-    // In full mode, only strict-measure the hot zone + buffer
-    // In paragraph mode, measure everything (it's small)
-    if (scope.mode === 'full') {
-      const allowCacheEverywhere = widthWarmComplete
-      const center = hoveredSentenceGlobal() ?? 0
-      // Buffer: 50 sentences above/below (covers fast scroll)
-      hotStart = 0 // Start from top for accurate line breaking? 
-      // Actually, if we approximate the top, the row indices shift.
-      // But our anchor logic (updatePanForSentence) should handle row shifts?
-      // Yes, if we anchor to "Sentence 50", it stays on screen even if it moves from Row 500 to Row 505.
-      // So we CAN approximate above.
-      
-      // Let's use a wide buffer: ±100 sentences
-      hotStart = Math.max(0, center - 100)
-      hotEnd = Math.min(sentenceCountInScope, center + 100)
-      
-      // Convert to word indices
-      let hotWordStart = 0
-      let hotWordEnd = words.length
-      
-      if (model.wordsBySentence[hotStart] && model.wordsBySentence[hotStart].length > 0) {
-        hotWordStart = model.wordsBySentence[hotStart][0].tokenIndex
-      }
-      if (model.wordsBySentence[hotEnd] && model.wordsBySentence[hotEnd].length > 0) {
-        const s = model.wordsBySentence[hotEnd]
-        hotWordEnd = s[s.length - 1].tokenIndex + 1
-      }
-      
-      // Clamp
-      hotWordStart = Math.max(0, hotWordStart)
-      hotWordEnd = Math.min(words.length, hotWordEnd)
-      
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i]
-        if (w.imageUrl) {
-          const entry = imageCache.get(w.imageUrl)
-          let drawW = fallbackW
-          let drawH = fallbackH
-          if (entry && entry.status === 'loaded' && entry.naturalWidth > 0 && entry.naturalHeight > 0) {
-            const scale = Math.min(1, blockW / entry.naturalWidth)
-            drawW = Math.round(entry.naturalWidth * scale)
-            drawH = Math.round(entry.naturalHeight * scale)
-          }
-          w.imageW = drawW
-          w.imageH = drawH
-          w.pixelWidth = Math.max(1, drawW)
-          w.breakAfter = true
-          w.breakAfterRows = Math.max(1, Math.ceil(drawH / metrics.lineH))
-          continue
-        }
-        
-        // If outside hot zone, approximate immediately (skip cache lookup/string creation)
-        if (!allowCacheEverywhere && (i < hotWordStart || i >= hotWordEnd)) {
-           layoutUsesEstimatedWidths = true
-           // Approximation: Avg char width * length
-           // We use metrics.charW (measured from 'a-z')
-           const len = w.displayText.length
-           let estimated = len * metrics.charW
-           if (len > 0 && w.displayText.endsWith(' ')) {
-             estimated = (len - 1) * metrics.charW + metrics.spaceW
-           }
-           w.pixelWidth = Number.isFinite(estimated) && estimated > 0 ? estimated : 1
-           continue
-        }
 
-        const scaleSize = Math.max(1, Math.round(fontSize * w.baseScale))
-        const fontKey = `${w.fontStyle}|${w.fontWeight}|${scaleSize}`
-        const cacheKey = `${fontKey}|${w.displayText}`
-        const cached = wordWidthCache.get(cacheKey)
-        if (cached !== undefined && Number.isFinite(cached) && cached > 0) {
-          w.pixelWidth = cached
-          continue
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i]
+      if (w.imageUrl) {
+        const entry = imageCache.get(w.imageUrl)
+        let drawW = fallbackW
+        let drawH = fallbackH
+        if (entry && entry.status === 'loaded' && entry.naturalWidth > 0 && entry.naturalHeight > 0) {
+          const scale = Math.min(1, blockW / entry.naturalWidth)
+          drawW = Math.round(entry.naturalWidth * scale)
+          drawH = Math.round(entry.naturalHeight * scale)
         }
-
-        // Cache miss & inside hot zone: measure and store
-        let font = fontCache.get(fontKey)
-        if (!font) {
-          const stylePart = w.fontStyle === 'normal' ? '' : w.fontStyle
-          const weightPart = w.fontWeight === 'normal' ? '' : w.fontWeight
-          font = `${stylePart} ${weightPart} ${scaleSize}px ${fontFamily}`.replace(/\s+/g, ' ').trim()
-          fontCache.set(fontKey, font)
-        }
-        ctx.font = font
-        const fullWidth = ctx.measureText(w.displayText).width
-        
-        // Tighten spacing for headers: use unscaled space width (Space Locking)
-        if (w.baseScale > 1.03 && w.displayText.endsWith(' ')) {
-          const textWidth = ctx.measureText(w.displayText.trimEnd()).width
-          // Lock space width to standard body size
-          const width = textWidth + metrics.spaceW
-          w.pixelWidth = Number.isFinite(width) && width > 0 ? width : 1
-        } else {
-          w.pixelWidth = Number.isFinite(fullWidth) && fullWidth > 0 ? fullWidth : 1
-        }
-        // LRU eviction: delete oldest when at capacity
-        if (wordWidthCache.size >= WORD_WIDTH_CACHE_MAX) {
-          const oldest = wordWidthCache.keys().next().value
-          if (oldest !== undefined) wordWidthCache.delete(oldest)
-        }
-        wordWidthCache.set(cacheKey, w.pixelWidth)
+        w.imageW = drawW
+        w.imageH = drawH
+        w.pixelWidth = Math.max(1, drawW)
+        w.breakAfter = true
+        w.breakAfterRows = Math.max(1, Math.ceil(drawH / metrics.lineH))
+        continue
       }
-    } else {
-      // Paragraph mode: existing simple loop
-      for (let i = 0; i < words.length; i++) {
-        const w = words[i]
-        if (w.imageUrl) {
-          const entry = imageCache.get(w.imageUrl)
-          let drawW = fallbackW
-          let drawH = fallbackH
-          if (entry && entry.status === 'loaded' && entry.naturalWidth > 0 && entry.naturalHeight > 0) {
-            const scale = Math.min(1, blockW / entry.naturalWidth)
-            drawW = Math.round(entry.naturalWidth * scale)
-            drawH = Math.round(entry.naturalHeight * scale)
-          }
-          w.imageW = drawW
-          w.imageH = drawH
-          w.pixelWidth = Math.max(1, drawW)
-          w.breakAfter = true
-          w.breakAfterRows = Math.max(1, Math.ceil(drawH / metrics.lineH))
-          continue
-        }
-        const scaleSize = Math.max(1, Math.round(fontSize * w.baseScale))
-        const fontKey = `${w.fontStyle}|${w.fontWeight}|${scaleSize}`
-  
-        // Check word width cache first
-        const cacheKey = `${fontKey}|${w.displayText}`
-        const cached = wordWidthCache.get(cacheKey)
-        if (cached !== undefined) {
-          w.pixelWidth = cached
-          continue
-        }
-  
-        // Cache miss: measure and store
-        let font = fontCache.get(fontKey)
-        if (!font) {
-          const stylePart = w.fontStyle === 'normal' ? '' : w.fontStyle
-          const weightPart = w.fontWeight === 'normal' ? '' : w.fontWeight
-          font = `${stylePart} ${weightPart} ${scaleSize}px ${fontFamily}`.replace(/\s+/g, ' ').trim()
-          fontCache.set(fontKey, font)
-        }
-        ctx.font = font
-        const fullWidth = ctx.measureText(w.displayText).width
-  
-        // Tighten spacing for headers: use unscaled space width (Space Locking)
-        if (w.baseScale > 1.03 && w.displayText.endsWith(' ')) {
-          const textWidth = ctx.measureText(w.displayText.trimEnd()).width
-          // Lock space width to standard body size
-          w.pixelWidth = textWidth + metrics.spaceW
-        } else {
-          w.pixelWidth = fullWidth
-        }
-        // LRU eviction: delete oldest when at capacity
-        if (wordWidthCache.size >= WORD_WIDTH_CACHE_MAX) {
-          const oldest = wordWidthCache.keys().next().value
-          if (oldest !== undefined) wordWidthCache.delete(oldest)
-        }
-        wordWidthCache.set(cacheKey, w.pixelWidth)
-      }
+      const id = widthIds[w.tokenIndex]
+      let width = table[id]
+      if (width === 0) width = table[id] = measureWord(w)
+      w.pixelWidth = width
     }
 
-    if (debug && !warnedNonFiniteWidth) {
-      for (let i = 0; i < Math.min(visibleWords.length, 200); i++) {
-        const w = visibleWords[i]
-        if (!Number.isFinite(w.pixelWidth) || w.pixelWidth <= 0) {
-          warnedNonFiniteWidth = true
-          console.warn('[engine] non-finite pixelWidth', {
-            id: w.id,
-            text: w.text,
-            displayText: w.displayText,
-            pixelWidth: w.pixelWidth,
-            fontSize,
-            fontFamily,
-            fontString,
-            maxCols: metrics.maxCols,
-            lineH: metrics.lineH,
-          })
-          break
-        }
-      }
-    }
     ctx.font = fontString
     addPerfSample('updateWordColsMs', performance.now() - t0)
   }
@@ -795,11 +452,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       visibleWords = model.wordsByParagraph[paragraphIndex] || []
     }
 
-    // Scope changes can swap in words whose widths were never computed
-    // (e.g. starting in split mode then switching to full). Force a width
-    // update so layout doesn't fall back to 1px widths and overlap text.
-    metricsDirty = true
-
     hoveredSentence = clampIndex(hoveredSentence, sentenceCountInScope)
 
     addPerfSample('applyScopeMs', performance.now() - t0)
@@ -810,23 +462,17 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return model.wordsBySentence[sentenceIndex] || []
   }
 
-  /** Get row bounds for a sentence (O(1) via wordsBySentence) */
-  // Optimized O(1) version using pre-calculated metrics
   function getSentenceRowBounds(sentence: number): { minRow: number; maxRow: number } {
-     const local = sentence - sentenceOffset
-     if (local >= 0 && local < sentenceMetrics.length) {
-       const m = sentenceMetrics[local]
-       return { minRow: m.minRow, maxRow: m.maxRow }
-     }
-
-    // Fallback (should rarely happen if metrics are synced)
+    const local = sentence - sentenceOffset
+    if (local >= 0 && local < sentenceMinRow.length) {
+      return { minRow: sentenceMinRow[local], maxRow: sentenceMaxRow[local] }
+    }
     const sentenceWords = model.wordsBySentence[sentence] ?? []
     let minRow = Infinity
     let maxRow = -Infinity
     for (const w of sentenceWords) {
-      const span = wordRowSpan(w)
       minRow = Math.min(minRow, w.targetY)
-      maxRow = Math.max(maxRow, w.targetY + span - 1)
+      maxRow = Math.max(maxRow, w.targetY + wordRowSpan(w) - 1)
     }
     return { minRow, maxRow }
   }
@@ -864,12 +510,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     metrics,
     fontFamily,
     fontCache,
-    getSentenceMetrics: (index: number) => {
-      // Offset global index to local scope
-      const local = index - sentenceOffset
-      if (local < 0 || local >= sentenceMetrics.length) return null
-      return sentenceMetrics[local] || null
-    },
     imageCache,
     ensureImage: (url: string) => { ensureImage(url) },
     scaleEps: SCALE_EPS,
@@ -885,6 +525,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     get debug() { return debug },
     theme,
   }
+  internWidthTokens()
+
   const { drawWord, drawWordPlain, drawWordRedactRect, wordUnder, beginFrame } = createRenderer(renderState)
 
   /** Calculate content bounds for given words */
@@ -918,60 +560,30 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     sentenceOnlyMode = false
     const anchor = useAnchor ? captureLayoutAnchor() : null
-    const previousSize = fontSize
 
-    // Binary search for optimal font size for full paragraph
-    let minSize = AUTO_FIT_MIN_PX
-    let maxSize = AUTO_FIT_MAX_PX
-    let bestSize = minSize
+    let bestSize = AUTO_FIT_MIN_PX
+    fontSize = bestSize
+    layoutCurrentBeat(false)
 
-    while (minSize <= maxSize) {
-      const testSize = Math.floor((minSize + maxSize) / 2)
-      fontSize = testSize
-      layoutCurrentBeat(false)
+    if (contentFits(visibleWords)) {
+      let minSize = AUTO_FIT_MIN_PX + 1
+      let maxSize = AUTO_FIT_MAX_PX
+      while (minSize <= maxSize) {
+        const testSize = Math.floor((minSize + maxSize) / 2)
+        fontSize = testSize
+        layoutCurrentBeat(false)
 
-      if (contentFits(visibleWords)) {
-        bestSize = testSize
-        minSize = testSize + 1
-      } else {
-        maxSize = testSize - 1
+        if (contentFits(visibleWords)) {
+          bestSize = testSize
+          minSize = testSize + 1
+        } else {
+          maxSize = testSize - 1
+        }
       }
     }
 
     fontSize = bestSize
-    if (bestSize !== previousSize) resetWidthWarm()
     layoutCurrentBeat(true, useAnchor, anchor)
-  }
-
-  /** Fit just the current sentence to screen */
-  function fitCurrentSentence() {
-    const globalSentence = hoveredSentenceGlobal()
-    if (globalSentence === null) return
-
-    const sentenceWords = getSentenceWords(globalSentence)
-    if (sentenceWords.length === 0) return
-
-    // Binary search for optimal font size for this sentence
-    let minSize = SENTENCE_FIT_MIN_PX
-    let maxSize = SENTENCE_FIT_MAX_PX
-    let bestSize = minSize
-
-    while (minSize <= maxSize) {
-      const testSize = Math.floor((minSize + maxSize) / 2)
-      fontSize = testSize
-      layoutCurrentBeat(false)
-
-      if (contentFits(sentenceWords)) {
-        bestSize = testSize
-        minSize = testSize + 1
-      } else {
-        maxSize = testSize - 1
-      }
-    }
-
-    // Apply best size with anchor
-    fontSize = bestSize
-    layoutCurrentBeat(true, true)
   }
 
   function captureLayoutAnchor() {
@@ -1000,28 +612,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     measureFont()
     
-    // Warm cache: Synchronously measure hot zone (e.g., ±500 words or ±20 sentences)
-    // Background task: Measure the rest
-    
-    // Determine hot zone
-    let startSent = 0
-    let endSent = sentenceCountInScope
-    
-    // If we have an anchor/hover, center around it
-    const centerSent = hoveredSentenceGlobal() ?? 0
-    // Buffer of ~20 sentences should cover >500 words
-    startSent = Math.max(0, centerSent - 20)
-    endSent = Math.min(sentenceCountInScope, centerSent + 30) // +30 to look ahead more
-    
-    preWarmWidthCache(startSent, endSent) 
-    
-    // Background warming: run once per font/model until complete
-    if (invalidateLayout && !widthWarmComplete && !backgroundWarmTimer) {
-      backgroundTaskVersion++
-      scheduleBackgroundWarming(backgroundTaskVersion, 0)
-    }
-
-    updateWordCols()
+    measureWords()
     const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows })
     lastLayoutMaxRow = maxRow
     
@@ -1141,33 +732,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
   }
 
-  function setScope(nextScope: LayoutScope, opts: { snap?: boolean } = {}) {
-    prevAnimStart = prevAnimEnd = prevFocusStart = prevFocusEnd = 0
-    applyScope(nextScope)
-    layoutCurrentBeat()
-    // Scope swaps change the visible word set; avoid words flying in from (0,0).
-    // Keep camera (pad/pan) animatable unless caller explicitly requests snap.
-    if (opts.snap) snapToTargets()
-    else snapWordsToTargets()
-    notifyStateChange()
-    invalidate()
-  }
-
-  function setModel(nextModel: DocumentModel, _opts: { snap?: boolean } = {}) {
-    prevAnimStart = prevAnimEnd = prevFocusStart = prevFocusEnd = 0
-    model = nextModel
-    renderState.model = model
-    imageCache.clear()
-    wordWidthCache.clear()
-    resetWidthWarm()
-    applyScope(scope)
-    layoutCurrentBeat()
-    // New model: previous anim positions are meaningless; avoid stacked frames.
-    snapToTargets()
-    notifyStateChange()
-    invalidate()
-  }
-
   function commit(update: EngineStateUpdate, opts: { snap?: boolean; useAnchor?: boolean } = {}) {
     let needsLayout = false
     let modelChanged = false
@@ -1179,8 +743,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       model = update.model
       renderState.model = model
       imageCache.clear()
-      wordWidthCache.clear()
-      resetWidthWarm()
+      internWidthTokens()
       modelChanged = true
       needsLayout = true
     }
@@ -1188,8 +751,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (update.fontFamily !== undefined && update.fontFamily !== fontFamily) {
       fontFamily = update.fontFamily || defaultFontFamily
       renderState.fontFamily = fontFamily
-      wordWidthCache.clear()
-      resetWidthWarm()
+      widthTables.clear()
       needsLayout = true
       shouldAnchor = true
     }
@@ -1215,8 +777,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         const next = clampFontSize(update.fontSizing.size)
         if (next !== fontSize) {
           fontSize = next
-          wordWidthCache.clear()
-          resetWidthWarm()
           needsLayout = true
           shouldAnchor = true
         }
@@ -1596,7 +1156,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
     if (hoveredSentence > 0) updatePanForSentence()
-    if (sentenceOnlyMode) fitCurrentSentence()
     notifyStateChange()
     invalidate()
     return 'ok'
@@ -1608,7 +1167,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
     if (hoveredSentence < sentenceCountInScope - 1) updatePanForSentence()
-    if (sentenceOnlyMode) fitCurrentSentence()
     notifyStateChange()
     invalidate()
     return 'ok'
@@ -1632,7 +1190,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         w.focusDy = sentenceYOffset(w.sentenceIndex)
       }
     }
-    if (sentenceOnlyMode) fitCurrentSentence()
     notifyStateChange()
     invalidate()
   }
@@ -1641,28 +1198,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     commit({ maxContentWidth: w })
   }
 
-  function getMaxWidth() {
-    return maxContentWidth
-  }
-
-  function setFontSize(size: number) {
-    commit({ fontSizing: { kind: 'manual', size } })
-  }
-
-  function setFontFamily(next?: string) {
-    fontFamily = next || defaultFontFamily
-    renderState.fontFamily = fontFamily
-    wordWidthCache.clear()
-    resetWidthWarm()
-    layoutCurrentBeat(true, true)
-  }
-
   function getFontSize() {
     return fontSize
-  }
-
-  function setBottomReserve(h: number) {
-    commit({ bottomReserve: h })
   }
 
   function destroy() {
@@ -1688,25 +1225,16 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     prevSentence,
     goToLastSentence,
     setMaxWidth,
-    getMaxWidth,
-    setFontSize,
-    setFontFamily,
     getFontSize,
     setMoveSpeed: (value: number) => { moveSpeed = Math.max(0.2, Math.min(3, value)) },
     setPanSpeed: (value: number) => { panSpeed = Math.max(0.2, Math.min(3, value)) },
     setFocusSpeed: (value: number) => { focusSpeed = Math.max(0.2, Math.min(3, value)) },
-    getMoveSpeed: () => moveSpeed,
-    getPanSpeed: () => panSpeed,
-    getFocusSpeed: () => focusSpeed,
-    setBottomReserve,
     isSentenceOnlyMode: () => sentenceOnlyMode,
     getModel: () => model,
     getGlobalSentence: hoveredSentenceGlobal,
     setSentence,
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },
-    setScope,
-    setModel,
     commit,
     destroy,
     batch,

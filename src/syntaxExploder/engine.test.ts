@@ -5,7 +5,7 @@ import { createEngine } from './engine'
 function withCanvas(source: string, run: (fixture: {
   engine: ReturnType<typeof createEngine>
   flushFrame: () => void
-  finishWidthWarming: () => void
+  pendingTimers: () => number
   resize: (width: number, height?: number) => void
   setMaxWidth: (width: number) => void
   focusSentence: (index: number) => void
@@ -75,14 +75,7 @@ function withCanvas(source: string, run: (fixture: {
         frames.clear()
         for (const fn of pending) fn(performance.now() + 16)
       },
-      finishWidthWarming: () => {
-        for (let i = 0; i < 20 && timers.size > 0; i++) {
-          const pending = [...timers.values()]
-          timers.clear()
-          for (const fn of pending) fn()
-        }
-        expect(timers.size).toBe(0)
-      },
+      pendingTimers: () => timers.size,
       resize: (width, height = testWindow.innerHeight) => {
         testWindow.innerWidth = width
         testWindow.innerHeight = height
@@ -192,10 +185,10 @@ test('Auto refits a resized canvas and manual sizing stops the refit', () => {
   })
 })
 
-test('warm widths replace estimated spacing even when every word is already cached', () => {
-  const sentenceCount = 130
+test('a jump to the far end of a long document paints measured spacing without background work', () => {
+  const sentenceCount = 400
   const source = Array.from({ length: sentenceCount }, () => 'iiiiii target.').join('\n')
-  withCanvas(source, ({ flushFrame, finishWidthWarming, focusSentence, drawnText }) => {
+  withCanvas(source, ({ flushFrame, pendingTimers, focusSentence, drawnText }) => {
     function paintedWordGap() {
       const word = drawnText.find(entry => entry.text === 'iiiiii ')
       const next = drawnText.find(entry => entry.text === 'target.' && entry.y === word?.y)
@@ -205,11 +198,10 @@ test('warm widths replace estimated spacing even when every word is already cach
     flushFrame()
     const openingGap = paintedWordGap()
 
-    focusSentence(sentenceCount - 1)
-    finishWidthWarming()
     drawnText.length = 0
     focusSentence(sentenceCount - 1)
     flushFrame()
     expect(paintedWordGap()).toBe(openingGap)
+    expect(pendingTimers()).toBe(0)
   })
 })
