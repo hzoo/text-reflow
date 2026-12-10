@@ -4,6 +4,9 @@ import {
   controlsOpen$,
   fontSize$,
   setManualFontSize,
+  searchOpen$,
+  searchHits$,
+  document$,
 } from '../state/signals'
 import { pasteToast$ } from '../components/PasteToast'
 import { readFileToEntry, fetchUrlToEntry, normalizeUrlForJina } from '../state/library'
@@ -16,6 +19,10 @@ interface UseEngineInputDeps {
   nextParagraph: () => boolean
   prevParagraph: () => boolean
   jumpParagraph: (engine: Engine, direction: -1 | 1) => void
+  jumpHeading: (engine: Engine, direction: -1 | 1) => void
+  jumpBack: (engine: Engine) => void
+  jumpTo: (engine: Engine, sentence: number) => void
+  stepSearch: (engine: Engine, direction: -1 | 1) => void
   restartReading: (engine: Engine) => void
   toggleViewMode: () => void
   openInput: () => void
@@ -66,46 +73,60 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         if (tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable) return
       }
 
-      // Ignore app keybinds when using OS/browser shortcuts (paste, copy, etc.)
-      if (e.ctrlKey || e.metaKey || e.altKey) return
-
       const engine = engineRef.current
       if (!engine) return
 
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        searchOpen$.value = true
+        return
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      const key = e.key.toLowerCase()
+      const steps = e.key.startsWith('Arrow') || e.key.startsWith('Page') || 'jkhl[]=+- '.includes(key)
+      if (e.repeat && !steps) return
+
       engine.batch(() => {
-        const key = e.key.toLowerCase()
         if (key === '1') engine.setBeat('reader')
         else if (key === '2') engine.setBeat('ladder')
-        else if (e.key === 'ArrowDown' || key === 'j') stepNextSentence()
-        else if (e.key === 'ArrowUp' || key === 'k') stepPrevSentence()
-        else if (e.key === 'ArrowRight' || key === 'l') stepNextSentence()
-        else if (e.key === 'ArrowLeft' || key === 'h') stepPrevSentence()
+        else if (e.key === 'ArrowDown' || key === 'j' || (key === ' ' && !e.shiftKey)) { e.preventDefault(); stepNextSentence() }
+        else if (e.key === 'ArrowUp' || key === 'k' || key === ' ') { e.preventDefault(); stepPrevSentence() }
+        else if (e.key === 'ArrowRight' || key === 'l' || e.key === 'PageDown') deps.jumpParagraph(engine, 1)
+        else if (e.key === 'ArrowLeft' || key === 'h' || e.key === 'PageUp') deps.jumpParagraph(engine, -1)
+        else if (key === ']') deps.jumpHeading(engine, 1)
+        else if (key === '[') deps.jumpHeading(engine, -1)
+        else if (e.key === 'Backspace') deps.jumpBack(engine)
+        else if (key === '/') { e.preventDefault(); searchOpen$.value = true }
+        else if (key === 'n' && searchHits$.peek().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
         else if (key === 'f') engine.cycleFocusStyle()
         else if (key === 'v') deps.toggleViewMode()
-        else if (key === 'r') deps.restartReading(engine)
-        else if (key === 'e') engine.goToLastSentence()
+        else if (key === 'r' || e.key === 'Home') deps.restartReading(engine)
+        else if (key === 'e' || e.key === 'End') deps.jumpTo(engine, document$.peek().sentenceCount - 1)
         else if (key === 'z') engine.toggleOverview()
         else if (key === 'i' || key === 'm') { e.preventDefault(); deps.openInput() }
         else if (key === '=' || key === '+') setManualFontSize(fontSize$.peek() + 2)
         else if (key === '-') setManualFontSize(fontSize$.peek() - 2)
         else if (key === '?') controlsOpen$.value = !controlsOpen$.value
-        else if (e.key === 'Escape') { if (controlsOpen$.value) controlsOpen$.value = false }
+        else if (e.key === 'Escape') {
+          if (controlsOpen$.value) controlsOpen$.value = false
+          else if (searchOpen$.value) searchOpen$.value = false
+          else engine.setZoom(1)
+        }
       })
     }
 
     // --- Wheel ---
     const wheelAccum = { value: 0 }
     const handleWheel = (e: WheelEvent) => {
-      const target = e.target as Element | null
-      if (target && target.closest('[data-native-scroll="true"]')) return
-
-      // Allow scrolling even when HUD is open
       if (e.ctrlKey) {
         e.preventDefault()
         const engine = engineRef.current
         if (engine) engine.setZoom(engine.getZoom() * Math.exp(-e.deltaY * 0.01))
         return
       }
+      const target = e.target as Element | null
+      if (target && target.closest('[data-native-scroll="true"]')) return
       if (Math.abs(e.deltaY) < 1) return
       e.preventDefault()
       stepByDelta(e.deltaY, wheelAccum, 60)

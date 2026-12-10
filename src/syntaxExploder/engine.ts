@@ -250,6 +250,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const DIM_ALPHA = 0.35
   const focusFade = new Map<number, number>()
   let wrapPin: { word: Word; x: number } | null = null
+  let reflowDip = 0
+  let searchMarks: Uint8Array | null = null
+  let searchText: string[] | null = null
+  let onJump: ((fromGlobalSentence: number) => void) | null = null
   let fullFocusPush = false
 
   function applyDPR() {
@@ -650,6 +654,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const rowShift = (oldAnimPadY + oldAnimPanY - metrics.padY - panY) / metrics.lineH
       const xScale = fontSize / oldFontSize
       const pivotX = wrapPin?.x ?? 0
+      if (fontSize !== oldFontSize) reflowDip = 1
       animPadY = metrics.padY
       animPanY = panY
       for (let i = 0, len = visibleWords.length; i < len; i++) {
@@ -718,6 +723,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       renderState.model = model
       imageCache.clear()
       internWidthTokens()
+      searchMarks = null
+      searchText = null
       modelChanged = true
       needsLayout = true
     }
@@ -890,6 +897,60 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     invalidate()
   }
 
+  function setSearch(query: string): number[] {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
+    if (terms.length === 0) {
+      searchMarks = null
+      invalidate()
+      return []
+    }
+    const words = model.words
+    if (!searchText) searchText = words.map(w => w.displayText.toLowerCase())
+    const text = searchText
+    const marks = new Uint8Array(words.length)
+    const sentences: number[] = []
+    const first = terms[0]
+    for (let i = 0, last = words.length - terms.length; i <= last; i++) {
+      if (!text[i].includes(first)) continue
+      let k = 1
+      while (k < terms.length && text[i + k].includes(terms[k])) k++
+      if (k < terms.length) continue
+      for (let j = 0; j < terms.length; j++) marks[i + j] = 1
+      const sentence = words[i].sentenceIndex
+      if (sentences[sentences.length - 1] !== sentence) sentences.push(sentence)
+    }
+    searchMarks = marks
+    invalidate()
+    return sentences
+  }
+
+  function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number) {
+    const marks = searchMarks
+    if (!marks) return
+    const lineH = metrics.lineH
+    const minSize = 3 / animZoom
+    const originY = animPadY + animPanY
+    ctx.fillStyle = theme.link
+    ctx.globalAlpha = 0.28 + 0.6 * (1 - textAlpha)
+    for (let i = start; i < end; i++) {
+      const w = words[i]
+      if (marks[w.tokenIndex] === 0) continue
+      const width = Math.max(minSize, w.pixelWidth - (w.spaceAfter ? metrics.spaceW : 0))
+      const height = Math.max(minSize, lineH * w.baseScale)
+      const y = originY + w.animY * lineH + w.focusDy + (lineH - height) / 2
+      ctx.fillRect(animPadX + w.animX - 2, y, width + 4, height)
+    }
+    if (textAlpha > 0) {
+      ctx.fillStyle = theme.text
+      ctx.globalAlpha = textAlpha
+      for (let i = start; i < end; i++) {
+        if (marks[words[i].tokenIndex] !== 0) drawWordPlain(words[i])
+      }
+    }
+    ctx.globalAlpha = 1
+    ctx.fillStyle = theme.text
+  }
+
   function sentenceAt(px: number, py: number): number | null {
     const words = visibleWords
     const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX
@@ -1021,6 +1082,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
     prevFocusStart = start; prevFocusEnd = end
 
+    if (reflowDip > 0) {
+      active = true
+      reflowDip = reflowDip < 0.01 ? 0 : reflowDip * Math.exp(-dt / 0.16)
+    }
+
     const focused = hoveredSentenceGlobal()
     if (focused !== null && !focusFade.has(focused)) focusFade.set(focused, 0)
     const rise = -Math.expm1(-dt * focusSpeed / 0.04)
@@ -1047,7 +1113,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (focused !== null) focusFade.set(focused, 1)
   }
 
-  function drawSentenceRun(words: Word[], from: number, to: number, amount: number, alpha: number) {
+  function drawSentenceRun(words: Word[], from: number, to: number, amount: number, textAlpha: number) {
+    const alpha = textAlpha * (1 - 0.9 * reflowDip * (1 - amount))
     if (focusStyle === 'gray') {
       ctx.globalAlpha = alpha * (DIM_ALPHA + (1 - DIM_ALPHA) * amount)
       for (let i = from; i < to; i++) drawWordPlain(words[i])
@@ -1079,15 +1146,23 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.restore()
   }
 
+  const linkUnder = (x: number, y: number) => animZoom < 0.98 ? null : wordUnder(x, y)?.linkUrl ?? null
+
   const onClick = (e: MouseEvent) => {
-    if (animZoom < 0.98) {
-      const sentence = sentenceAt(e.offsetX, e.offsetY)
-      if (sentence !== null) setSentence(sentence)
+    const link = linkUnder(e.offsetX, e.offsetY)
+    if (link) {
+      window.open(link, '_blank', 'noopener')
       return
     }
-    const w = wordUnder(e.offsetX, e.offsetY)
-    if (!w) return
-    if (w.linkUrl) window.open(w.linkUrl, '_blank', 'noopener')
+    const sentence = sentenceAt(e.offsetX, e.offsetY)
+    if (sentence === null || sentence === hoveredSentence) return
+    const from = hoveredSentenceGlobal()
+    if (from !== null) onJump?.(from)
+    setSentence(sentence)
+  }
+
+  const onPointerMove = (e: MouseEvent) => {
+    canvas.style.cursor = linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
   }
 
   const onResize = () => {
@@ -1098,6 +1173,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   canvas.addEventListener('click', onClick)
+  canvas.addEventListener('mousemove', onPointerMove)
   window.addEventListener('resize', onResize)
   if (colorSchemeQuery) {
     colorSchemeQuery.addEventListener('change', handleColorSchemeChange)
@@ -1153,6 +1229,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       }
       ctx.globalAlpha = 1
     }
+    drawSearchHits(words, start, end, textAlpha)
     ctx.restore()
 
     if (animating) requestFrame()
@@ -1264,6 +1341,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (rafId) cancelAnimationFrame(rafId)
     rafId = 0
     canvas.removeEventListener('click', onClick)
+    canvas.removeEventListener('mousemove', onPointerMove)
     window.removeEventListener('resize', onResize)
     if (colorSchemeQuery) {
       colorSchemeQuery.removeEventListener('change', handleColorSchemeChange)
@@ -1291,6 +1369,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     getZoom: () => zoom,
     setZoom,
     toggleOverview: () => setZoom(zoom < 1 ? 1 : 0),
+    setSearch,
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },
     commit,
@@ -1303,5 +1382,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }),
     set onStateChange(fn: typeof onStateChange) { onStateChange = fn },
     set onLayout(fn: typeof onLayout) { onLayout = fn },
+    set onJump(fn: typeof onJump) { onJump = fn },
   }
 }

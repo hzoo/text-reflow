@@ -1,0 +1,48 @@
+import { useEffect, useRef } from 'preact/hooks'
+import { globalSentence$, searchHits$, searchOpen$, searchQuery$ } from '../state/signals'
+
+export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const open = searchOpen$.value
+
+  useEffect(() => {
+    if (open) {
+      input.current?.focus()
+      input.current?.select()
+    }
+  }, [open])
+
+  if (!open) return null
+
+  const hits = searchHits$.value
+  const here = globalSentence$.value ?? -1
+  const position = hits.indexOf(here)
+  const count = searchQuery$.value.trim() === ''
+    ? ''
+    : hits.length === 0 ? 'none' : position >= 0 ? `${position + 1} / ${hits.length}` : `${hits.length}`
+
+  return (
+    <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 py-2 pl-4 pr-3 w-[min(420px,calc(100vw-32px))] bg-hud-bg border border-hud-border rounded-full backdrop-blur-xl shadow-hud">
+      <input
+        ref={input}
+        type="text"
+        value={searchQuery$.value}
+        placeholder="Find"
+        spellcheck={false}
+        class="flex-1 min-w-0 bg-transparent outline-none text-[13px] text-accent placeholder:text-hint"
+        onInput={(e) => { searchQuery$.value = e.currentTarget.value }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            onStep(e.shiftKey ? -1 : 1)
+          } else if (e.key === 'Escape') {
+            e.preventDefault()
+            searchOpen$.value = false
+          }
+        }}
+      />
+      <span class="text-[11px] text-hint tabular-nums whitespace-nowrap">{count}</span>
+      <span class="text-[10px] text-hint whitespace-nowrap max-sm:hidden">↵ next · esc</span>
+    </div>
+  )
+}

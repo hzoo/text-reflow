@@ -336,3 +336,41 @@ test('changing the font size leaves the start of the focused sentence where it w
     }
   })
 })
+
+test('a click on an unfocused sentence at reading size moves the focus there and reports where it came from', () => {
+  const source = Array.from({ length: 30 }, (_, index) => `Line ${index} holds a sentence.`).join('\n')
+  withCanvas(source, ({ engine, flushFrame, click, drawnText }) => {
+    const focused: Array<number | null> = []
+    const origins: number[] = []
+    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
+    engine.onJump = (from) => origins.push(from)
+    flushFrame()
+    const target = drawnText.filter(entry => entry.text === 'Line ')[4]
+    click(target.x + 2, target.y + 4)
+    expect(focused.at(-1)).toBe(4)
+    expect(origins).toEqual([0])
+  })
+})
+
+test('search marks every match, lists the sentences that hold one, and paints matches at full ink', () => {
+  const source = 'Apples fall far. Nothing here. The apple tree grew. Far apples again.'
+  withCanvas(source, ({ engine, flushFrame, drawnText, bars }) => {
+    flushFrame()
+    expect(engine.setSearch('apple')).toEqual([0, 2, 3])
+    expect(engine.setSearch('far apples')).toEqual([3])
+    expect(engine.setSearch('zebra')).toEqual([])
+
+    engine.setSearch('tree')
+    drawnText.length = 0
+    bars.length = 0
+    flushFrame()
+    expect(bars).toHaveLength(1)
+    expect(drawnText.filter(entry => entry.text === 'tree ').at(-1)!.alpha).toBe(1)
+
+    expect(engine.setSearch('  ')).toEqual([])
+    bars.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    expect(bars).toHaveLength(0)
+  })
+})

@@ -161,6 +161,9 @@ export const sentence$ = signal<number | null>(0)
 const readingPosition$ = signal<{ articleId: string | null; sentence: number | null }>({ articleId: null, sentence: null })
 export const globalSentence$ = computed(() => readingPosition$.value.sentence)
 export const sentenceCount$ = signal(1)
+export const searchOpen$ = signal(false)
+export const searchQuery$ = signal('')
+export const searchHits$ = signal<number[]>([])
 export const layoutVersion$ = signal(0) // Bumped on layout for debug panel refresh
 
 const savedPositions = new Map(Object.entries(prefs.positions))
@@ -185,6 +188,30 @@ export const document$ = computed(() => {
 })
 
 export const sentenceCounts$ = computed(() => document$.value.sentenceCounts)
+export type Heading = { sentence: number; text: string; level: number }
+export const headings$ = computed<Heading[]>(() => {
+  const headings: Heading[] = []
+  const sentences = document$.value.wordsBySentence
+  for (let sentence = 0; sentence < sentences.length; sentence++) {
+    const words = sentences[sentence]
+    const scale = words?.[0]?.baseScale ?? 1
+    if (scale <= 1.01 || words[0].imageUrl) continue
+    headings.push({ sentence, text: words.map(w => w.displayText).join('').trim(), level: 0 })
+  }
+  const scales = [...new Set(headings.map(h => document$.value.wordsBySentence[h.sentence][0].baseScale))].sort((a, b) => b - a)
+  for (const heading of headings) heading.level = scales.indexOf(document$.value.wordsBySentence[heading.sentence][0].baseScale)
+  return headings
+})
+export const currentHeading$ = computed<Heading | null>(() => {
+  const sentence = globalSentence$.value
+  if (sentence === null) return null
+  let current: Heading | null = null
+  for (const heading of headings$.value) {
+    if (heading.sentence > sentence) break
+    current = heading
+  }
+  return current
+})
 
 effect(() => {
   const entry = activeEntry$.value

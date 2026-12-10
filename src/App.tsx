@@ -5,6 +5,8 @@ import { CenterIndicator } from './components/Indicator'
 import { DebugPanel } from './components/DebugPanel'
 import { ArticleHeader } from './components/ArticleHeader'
 import { PasteToast } from './components/PasteToast'
+import { SearchBar } from './components/SearchBar'
+import { SectionSpine } from './components/SectionSpine'
 import { createEngine } from './syntaxExploder/engine'
 import { stripJinaPreamble, stripInlineMarkers } from './syntaxExploder/document'
 import {
@@ -37,6 +39,10 @@ import {
   getSentenceOffset,
   mapSentenceToParagraph,
   READER_FONT,
+  headings$,
+  searchOpen$,
+  searchQuery$,
+  searchHits$,
 } from './state/signals'
 import { useEngineInput } from './hooks/useEngineInput'
 import { activeEntry$ } from './state/library'
@@ -69,6 +75,10 @@ export function App({ engine }: AppProps) {
     nextParagraph: () => moveScopedParagraph(engineRef.current, 1),
     prevParagraph: () => moveScopedParagraph(engineRef.current, -1),
     jumpParagraph,
+    jumpHeading,
+    jumpBack,
+    jumpTo,
+    stepSearch,
     restartReading,
     toggleViewMode,
     openInput: () => {
@@ -117,6 +127,20 @@ export function App({ engine }: AppProps) {
     initialScope.current = null
     if (initial?.entry === entry && initial.model === model && initial.mode === mode) return
     applyEngineScope(engine, { snap: true })
+  })
+
+  useSignalEffect(() => {
+    const engine = engineRef.current
+    const model = document$.value
+    const query = searchOpen$.value ? searchQuery$.value : ''
+    if (!engine || engine.getModel() !== model) return
+    searchHits$.value = engine.setSearch(query)
+  })
+
+  useSignalEffect(() => {
+    engineRef.current.onJump = rememberPlace
+    void document$.value
+    jumpStack.length = 0
   })
 
   const isAtEnd = useComputed(() => {
@@ -189,6 +213,8 @@ export function App({ engine }: AppProps) {
         total={document$.value.sentenceCount}
       />
       <ArticleHeader />
+      <SectionSpine onPick={(sentence) => jumpTo(engineRef.current, sentence)} />
+      <SearchBar onStep={(direction) => stepSearch(engineRef.current, direction)} />
       <ControlPanel />
       {debug$.value && <DebugPanel active data={debugData.value} />}
       <PasteToast />
@@ -234,19 +260,62 @@ export function applyEngineScope(engine: Engine, opts: { snap?: boolean } = { sn
   })
 }
 
-function restartReading(engine: Engine) {
-  const firstSentence = document$.value.sentenceCount > 0 ? 0 : null
+const jumpStack: number[] = []
+
+function rememberPlace(sentence: number) {
+  if (jumpStack[jumpStack.length - 1] !== sentence) jumpStack.push(sentence)
+  if (jumpStack.length > 50) jumpStack.shift()
+}
+
+function goToSentence(engine: Engine, sentence: number | null) {
   batch(() => {
-    setReadingSentence(firstSentence)
-    if (viewMode$.value === 'paragraph' && firstSentence !== null) {
-      const { paragraphIndex } = mapSentenceToParagraph(firstSentence, sentenceCounts$.value)
-      if (currentPara$.value !== paragraphIndex) {
-        currentPara$.value = paragraphIndex
-        applyEngineScope(engine, { snap: false })
-      }
+    if (viewMode$.value !== 'paragraph' || sentence === null) {
+      engine.setSentence(sentence)
+      return
     }
-    engine.setSentence(firstSentence)
+    const { paragraphIndex, localSentence } = mapSentenceToParagraph(sentence, sentenceCounts$.value)
+    setReadingSentence(sentence)
+    if (currentPara$.value !== paragraphIndex) {
+      currentPara$.value = paragraphIndex
+      applyEngineScope(engine, { snap: false })
+    }
+    engine.setSentence(localSentence)
   })
+}
+
+function jumpTo(engine: Engine, sentence: number) {
+  const from = globalSentence$.peek()
+  if (from === sentence) return
+  if (from !== null) rememberPlace(from)
+  goToSentence(engine, sentence)
+}
+
+function jumpBack(engine: Engine) {
+  const sentence = jumpStack.pop()
+  if (sentence !== undefined) goToSentence(engine, Math.min(sentence, document$.peek().sentenceCount - 1))
+}
+
+function jumpHeading(engine: Engine, direction: -1 | 1) {
+  const from = globalSentence$.peek() ?? 0
+  const headings = headings$.peek()
+  const target = direction === 1
+    ? headings.find(heading => heading.sentence > from)
+    : [...headings].reverse().find(heading => heading.sentence < from)
+  if (target) jumpTo(engine, target.sentence)
+}
+
+function stepSearch(engine: Engine, direction: -1 | 1) {
+  const hits = searchHits$.peek()
+  if (hits.length === 0) return
+  const from = globalSentence$.peek() ?? -1
+  const target = direction === 1
+    ? hits.find(sentence => sentence > from) ?? hits[0]
+    : [...hits].reverse().find(sentence => sentence < from) ?? hits[hits.length - 1]
+  jumpTo(engine, target)
+}
+
+function restartReading(engine: Engine) {
+  if (document$.peek().sentenceCount > 0) jumpTo(engine, 0)
 }
 
 function moveScopedParagraph(engine: Engine, direction: -1 | 1): boolean {
@@ -266,7 +335,13 @@ function jumpParagraph(engine: Engine, direction: -1 | 1) {
     return
   }
   const counts = sentenceCounts$.value
-  for (let target = activeParagraphIndex$.value + direction; target >= 0 && target < counts.length; target += direction) {
+  const here = activeParagraphIndex$.value
+  const hereStart = getSentenceOffset(counts, here)
+  if (direction === -1 && (globalSentence$.peek() ?? 0) > hereStart) {
+    engine.setSentence(hereStart)
+    return
+  }
+  for (let target = here + direction; target >= 0 && target < counts.length; target += direction) {
     if (counts[target] > 0) {
       engine.setSentence(getSentenceOffset(counts, target))
       return
