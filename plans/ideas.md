@@ -43,3 +43,47 @@ Collected 2026-12-10 from four points of view: a typographer, a poet/editorial d
 ## Not a mode
 
 The skeptical reader's biggest gap: getting articles in and keeping them. Everything lives in one browser's storage and arrives by pasting. A daily reader needs one-click save, a queue that follows them across devices, and highlights that export.
+
+## Navigation, space and input (second round, 2026-12-10)
+
+Three more points of view: navigation and overview, spatial layout, and keyboard/trackpad input. None of this is built.
+
+### Agreed on by more than one reviewer
+
+18. **Search that lights the page.** `/` opens a one-line field at the bottom edge. Matching words keep full ink while the rest dims, and show as lit bars in the overview so a term's clusters are visible across the book. `n` and Shift+`n` step between matches; Enter keeps the place, Esc returns. Size: medium. Compute the match set once per query. Cmd+F currently opens browser find, which cannot see canvas text.
+19. **Heading in the left margin.** The current section title sits faintly beside the focused sentence with parent headings above it; hovering fans out the full outline to click through. Size: small to medium. Needs words that can be drawn a second time outside the column. Nothing to show in documents without headings.
+20. **Jump with a way back.** A stack of origins: any move of more than one step pushes where you were; Backspace goes back. Long jumps pull the camera out, travel and push in. Sharpens idea 15.
+21. **No minimap.** All three rejected a code-editor minimap: the zoomed-out page already is one, and a permanent shrunken copy competes with the column.
+
+### Single-reviewer ideas
+
+22. **Click to focus at reading zoom.** Click a dimmed sentence and it glides to the middle; links keep priority. Size: tiny (`onClick` already has `sentenceAt`). Ship with idea 20 as its undo.
+23. **Paragraph and heading keys.** `h`/`l` and left/right jump by paragraph (they duplicate `j`/`k` today); `[`/`]` jump by heading. Size: tiny for paragraphs, small for headings.
+24. **Notes beside their sentence.** Footnote text and link targets for the focused sentence slide into the right margin level with it. Size: medium; the parser must keep notes attached to their sentence.
+25. **Peek before you jump.** In the overview, hovering over bars shows that sentence readable in a margin card; click commits. Size: small.
+26. **Hold `z` to peek.** Hold to pull back, release over a sentence to land there; a tap still toggles. Size: small.
+27. **Heading list.** `g` opens a filterable list of headings; arrowing through it glides the page live behind it. Size: medium.
+28. **Look-back split.** Jumping back to an earlier passage slides it into the right margin while your place stays centred; one key dismisses it. Size: medium.
+29. **Paragraph ladder.** The first words of each paragraph in the current section, listed in the left margin, current one lit. Size: small to medium.
+30. **Ticks on the edge line.** Search hits, heading notches and jump origins on the progress line of idea 5.
+31. **Sticky heading crumb.** When the heading has scrolled off, its text sits faint at the top of the column. Size: tiny.
+32. **Hover lift.** The sentence under a moving pointer rises to half ink and links get a hand cursor. Size: small.
+33. **Zoom-scaled wheel.** In the overview the wheel moves a constant on-screen distance, not one sentence per notch. Size: tiny.
+
+Ideas 19, 24, 29 and the heading parts of 20 share one prerequisite: a margin track of secondary words anchored to the focus row.
+
+### Advised against
+
+- A second column of readable prose in the margin, or the previous/next paragraph duplicated there.
+- Enlarging the focused sentence over smaller surroundings: it re-wraps on every step.
+- Legible newspaper columns at reading size: the column-end jump is the eye travel this app removes.
+- Free panning, scrollbars, a results-list panel for search, vim counts and marks.
+
+### Input problems found by reading the code (not run)
+
+- Holding `z`, `f`, `v` or `r` repeats the action; there is no key-repeat guard (`useEngineInput.ts:83-87`).
+- Esc does not leave the overview (`useEngineInput.ts:92`).
+- A pinch over the open menu zooms the browser page (`useEngineInput.ts:100-103`).
+- A touch tap in the overview likely both toggles the menu and moves focus (`useEngineInput.ts:172-175`).
+- Links are clickable with no cursor change.
+- `r`, `e`, `z`, `i`/`m` are shown nowhere; Home, End, PageUp, PageDown and Space are unbound.
