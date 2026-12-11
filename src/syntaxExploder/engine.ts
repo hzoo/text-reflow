@@ -267,7 +267,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let colMaxRows = 0
   let colStartWord = new Int32Array(0)
   let colStartRow = new Int32Array(0)
-  let colLabels: string[] = []
+  let colX = new Float64Array(0)
+  let runCount = 0
+  let runStartCol = new Int32Array(0)
+  let runLabels: string[] = []
+  let runFits: ({ ends: number[]; widths: number[]; full: number } | null)[] = []
   let lineWord = new Int32Array(0)
   let lineRow = new Int32Array(0)
   let lineCut = new Uint8Array(0)
@@ -1010,21 +1014,49 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     colStartLine[count] = lines
     colMaxRows = 0
     colMeanRows = rows / count
-    colLabels.length = count
-    let heading = ''
-    let line = 0
-    for (let k = 0; k < count; k++) {
+    if (runStartCol.length < count + 1) {
+      runStartCol = new Int32Array(count + 1)
+      colX = new Float64Array(count + 1)
+    }
+    let runs = 0
+    let headingLine = -1
+    let runLine = -1
+    for (let k = 0, line = 0; k < count; k++) {
       colMaxRows = Math.max(colMaxRows, colStartRow[k + 1] - colStartRow[k])
-      let continued = heading !== ''
-      for (; line <= colStartLine[k]; line++) {
+      let labelLine = headingLine
+      let found = false
+      for (; line < colStartLine[k + 1]; line++) {
         const first = words[lineWord[line]]
         if (lineCut[line] === 0 || first.baseScale <= SCALE_EPS || (sectionScale > 0 && first.baseScale !== sectionScale)) continue
-        heading = ''
-        for (let i = lineWord[line]; i < words.length && words[i].paragraphIndex === first.paragraphIndex; i++) heading += words[i].displayText
-        heading = heading.trim()
-        continued = line < colStartLine[k]
+        headingLine = line
+        if (!found) labelLine = line
+        found = true
       }
-      colLabels[k] = continued && heading ? `… ${heading}` : heading
+      if (k > 0 && labelLine === runLine) continue
+      runLine = labelLine
+      let label = ''
+      if (labelLine >= 0) {
+        const first = words[lineWord[labelLine]]
+        for (let i = lineWord[labelLine]; i < words.length && words[i].paragraphIndex === first.paragraphIndex; i++) label += words[i].displayText
+      }
+      runStartCol[runs] = k
+      runLabels[runs] = label.trim()
+      runs++
+    }
+    runStartCol[runs] = count
+    runLabels.length = runs
+    runFits.length = runs
+    runFits.fill(null)
+    runCount = runs
+    const pitch = columnPitch()
+    const chapterGap = runs >= 2 && runs * 2 <= count ? (pitch - metrics.maxCols) * 1.5 : 0
+    for (let k = 0, run = 0, x = 0; k < count; k++) {
+      if (k > 0) x += pitch
+      if (k === runStartCol[run + 1]) {
+        run++
+        x += chapterGap
+      }
+      colX[k] = x
     }
     colCount = count
     anchorCol = focusColumn()
@@ -1065,8 +1097,17 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return smooth(fold * 1.6 - distance * 0.6)
   }
 
+  function runOf(k: number) {
+    let run = 0
+    while (run + 1 < runCount && runStartCol[run + 1] <= k) run++
+    return run
+  }
+
   function columnDx(k: number) {
-    return (columnFold(k) * (k - anchorCol) - foldCentre * ((colCount - 1) / 2 - anchorCol)) * columnPitch()
+    const below = Math.max(0, Math.min(colCount - 1, Math.floor(anchorCol)))
+    const above = Math.min(colCount - 1, below + 1)
+    const anchorX = colX[below] + (colX[above] - colX[below]) * (anchorCol - below)
+    return columnFold(k) * (colX[k] - anchorX) - foldCentre * (colX[colCount - 1] / 2 - anchorX)
   }
 
   function columnDy(k: number) {
@@ -1219,39 +1260,58 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
   }
 
+  function fitLabel(run: number) {
+    const label = runLabels[run]
+    const ends: number[] = []
+    const widths: number[] = []
+    for (let i = 1; i < label.length; i++) {
+      if (label[i] !== ' ' || label[i - 1] === ' ') continue
+      ends.push(i)
+      widths.push(ctx.measureText(label.slice(0, i) + ' …').width)
+    }
+    return runFits[run] = { ends, widths, full: ctx.measureText(label).width }
+  }
+
   function drawColumnLabels() {
     if (foldCentre <= 0) return
     const halfW = window.innerWidth / 2
-    const width = metrics.maxCols * animZoom
-    const chars = Math.floor(width / 5.6)
+    const lineH = metrics.lineH
+    const focusRun = runOf(focusColumn())
+    const hoverRun = hoverCol < 0 ? -1 : runOf(hoverCol)
+    const screenX = (k: number) => halfW + (animPadX + columnDx(k) - halfW) * animZoom
+    let hoverCut = false
     ctx.font = `11px ${fontFamily}`
-    ctx.globalAlpha = 0.7 * foldCentre * foldCentre
-    for (let k = 0; width >= 36 && k < colCount; k++) {
-      const label = colLabels[k]
+    for (let run = 0; run < runCount; run++) {
+      const label = runLabels[run]
       if (!label) continue
-      const x = halfW + (animPadX + columnDx(k) - halfW) * animZoom
-      if (x > window.innerWidth || x + width < 0) continue
-      const y = pivotY() + (animPadY + animPanY + colStartRow[k] * metrics.lineH + columnDy(k) - pivotY()) * animZoom
-      ctx.fillText(label.length > chars ? label.slice(0, Math.max(1, chars - 1)) + '…' : label, x, y - 16)
+      const k = runStartCol[run]
+      const x = screenX(k)
+      const room = (run + 1 < runCount ? screenX(runStartCol[run + 1]) - 14 : window.innerWidth - 8) - x
+      if (x > window.innerWidth || x + room < 0) continue
+      const fit = runFits[run] ?? fitLabel(run)
+      let text = label
+      if (fit.full > room) {
+        let end = fit.ends.length - 1
+        while (end >= 0 && fit.widths[end] > room) end--
+        text = end < 0 ? '' : label.slice(0, fit.ends[end]) + ' …'
+        if (run === hoverRun) hoverCut = true
+      }
+      if (!text) continue
+      const y = pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + columnDy(k) - pivotY()) * animZoom
+      ctx.globalAlpha = (run === focusRun ? 1 : 0.6) * foldCentre * foldCentre
+      ctx.fillText(text, x, y - 16)
     }
-    drawFloatingLabel(focusColumn())
-    if (hoverCol !== focusColumn()) drawFloatingLabel(hoverCol)
+    if (hoverCut) {
+      const k = runStartCol[hoverRun]
+      const width = runFits[hoverRun]!.full + 12
+      const x = Math.max(8, Math.min(window.innerWidth - width - 8, screenX(k) - 6))
+      const y = Math.max(8, pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + columnDy(k) - pivotY()) * animZoom - 20)
+      ctx.globalAlpha = foldCentre
+      ctx.clearRect(x, y, width, 18)
+      ctx.fillText(runLabels[hoverRun], x + 6, y + 4)
+    }
     ctx.globalAlpha = 1
     ctx.font = fontString
-  }
-
-  function drawFloatingLabel(k: number) {
-    const label = k >= 0 && k < colCount ? colLabels[k] : ''
-    if (!label) return
-    const halfW = window.innerWidth / 2
-    const width = ctx.measureText(label).width + 12
-    const columnX = halfW + (animPadX + columnDx(k) - halfW) * animZoom
-    const x = Math.max(8, Math.min(window.innerWidth - width - 8, columnX - 6))
-    const y = Math.max(8, pivotY() + (animPadY + animPanY + colStartRow[k] * metrics.lineH + columnDy(k) - pivotY()) * animZoom - 29)
-    ctx.globalAlpha = foldCentre
-    ctx.clearRect(x, y, width, 18)
-    ctx.fillStyle = theme.text
-    ctx.fillText(label, x + 6, y + 13)
   }
 
   function pivotY() {
@@ -1262,7 +1322,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const viewH = window.innerHeight - bottomReserve - 32
     const fit = colCount < 2
       ? viewH / ((lastLayoutMaxRow + 1) * metrics.lineH)
-      : 0.94 * Math.min((viewH - 24) / (colMaxRows * metrics.lineH), window.innerWidth / (colCount * columnPitch() - columnPitch() + metrics.maxCols))
+      : 0.94 * Math.min((viewH - 24) / (colMaxRows * metrics.lineH), window.innerWidth / (colX[colCount - 1] + metrics.maxCols))
     return Math.min(1, Math.max(fit, (colCount < 2 ? ZOOM_MIN_LINE_PX : ZOOM_MIN_MAP_LINE_PX) / metrics.lineH))
   }
 

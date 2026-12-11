@@ -649,3 +649,23 @@ test('a swipe moves the text by exactly its distance, hands focus to the middle 
     expect(Math.abs(settled.y - before)).toBeLessThan(30)
   })
 })
+
+test('the map names each chapter once, over its first column, and never runs a name into the next chapter', () => {
+  withCanvas(chapters(6, 60), ({ engine, flushFrame, focusSentence, drawnText }) => {
+    focusSentence(40)
+    flushFrame()
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+
+    const labels = drawnText.filter(entry => entry.text.startsWith('Part ')).sort((a, b) => a.x - b.x)
+    expect(labels).toHaveLength(6)
+    for (let i = 1; i < labels.length; i++) {
+      const width = (labels[i - 1].text.length) * 11 / 2
+      expect(labels[i - 1].x + width).toBeLessThanOrEqual(labels[i].x)
+    }
+    expect(drawnText.some(entry => entry.text.startsWith('… '))).toBe(false)
+  })
+})
