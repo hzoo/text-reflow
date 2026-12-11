@@ -165,8 +165,10 @@ export function useEngineInput(deps: UseEngineInputDeps) {
     }
 
     let gestureStartZoom = 1
+    let nativePinch = false
     const handleGestureStart = (e: Event) => {
       e.preventDefault()
+      nativePinch = true
       gestureStartZoom = engineRef.current?.getZoom() ?? 1
     }
     const handleGestureChange = (e: Event) => {
@@ -177,10 +179,11 @@ export function useEngineInput(deps: UseEngineInputDeps) {
     // --- Touch ---
     type CanvasTouch =
       | { kind: 'tap'; id: number; x: number; y: number; startedAt: number }
-      | { kind: 'scrub'; lastY: number; accumulated: { value: number } }
+      | { kind: 'scrub'; lastY: number; accumulated: { value: number }; startSpread: number; startZoom: number; pinching: boolean }
     let touch: CanvasTouch | null = null
 
     const getTouchCenterY = (touches: TouchList) => (touches[0].clientY + touches[1].clientY) / 2
+    const getTouchSpread = (touches: TouchList) => Math.hypot(touches[0].clientX - touches[1].clientX, touches[0].clientY - touches[1].clientY)
 
     const handleTouchStart = (e: TouchEvent) => {
       const touches = e.targetTouches
@@ -188,7 +191,10 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         const { identifier, clientX, clientY } = touches[0]
         touch = { kind: 'tap', id: identifier, x: clientX, y: clientY, startedAt: Date.now() }
       } else if (touches.length === 2) {
-        touch = { kind: 'scrub', lastY: getTouchCenterY(touches), accumulated: { value: 0 } }
+        touch = {
+          kind: 'scrub', lastY: getTouchCenterY(touches), accumulated: { value: 0 },
+          startSpread: Math.max(1, getTouchSpread(touches)), startZoom: engineRef.current?.getZoom() ?? 1, pinching: false,
+        }
       } else {
         touch = null
       }
@@ -200,8 +206,15 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       const currentY = getTouchCenterY(e.targetTouches)
       const delta = touch.lastY - currentY
       touch.lastY = currentY
+      const engine = engineRef.current
+      if (engine && !nativePinch) {
+        const spread = getTouchSpread(e.targetTouches) / touch.startSpread
+        if (Math.abs(spread - 1) > 0.08) touch.pinching = true
+        if (touch.pinching) engine.setZoom(touch.startZoom * spread)
+      }
       if (Math.abs(delta) < 0.5) return
-      stepByDelta(delta, touch.accumulated, 120)
+      if (engine?.inMap()) engine.scrollMap(delta * 0.5)
+      else if (!engine?.scrollBy(delta, true)) stepByDelta(delta, touch.accumulated, 120)
     }
 
     const handleTouchCancel = () => { touch = null }
