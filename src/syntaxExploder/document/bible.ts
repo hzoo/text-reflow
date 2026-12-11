@@ -46,7 +46,13 @@ export function detectBibleVerses(text: string): { isBible: boolean; verseNumber
 
   // 70%+ sequential = bible mode
   const ratio = sequentialCount / (numbers.length - 1)
-  const isBible = ratio >= 0.7
+  let afterBreak = 0
+  for (const match of matches) {
+    const before = text.slice(0, match.index).trimEnd()
+    if (match[0][0] === '\n' || before === '' || /[.,;:!?"')\]-]$/.test(before)) afterBreak++
+  }
+  const wordsPerVerse = text.split(/\s+/).length / numbers.length
+  const isBible = ratio >= 0.7 && afterBreak / numbers.length >= 0.6 && wordsPerVerse <= 80
 
   return { isBible, verseNumbers: isBible ? numbers : [] }
 }

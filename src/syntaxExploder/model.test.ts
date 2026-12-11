@@ -134,6 +134,17 @@ describe('Bible verse detection', () => {
     expect(result.verseNumbers.length).toBeGreaterThan(10)
   })
 
+  test('rejects numbered headings over long sections', () => {
+    const body = Array.from({ length: 30 }, () => 'The river kept to its banks all through the dry months.').join(' ')
+    const text = [1, 2, 3, 4].map(n => `${n} The ${['source', 'valley', 'delta', 'sea'][n - 1]}\n\n${body}`).join('\n\n')
+    expect(detectBibleVerses(text).isBible).toBe(false)
+  })
+
+  test('rejects prose that counts its own sentences', () => {
+    const text = Array.from({ length: 12 }, (_, i) => `Sentence ${i + 1} goes on for a little while.`).join(' ')
+    expect(detectBibleVerses(text).isBible).toBe(false)
+  })
+
   test('rejects engelbart sample', () => {
     const result = detectBibleVerses(SAMPLE_TEXTS.engelbart)
     expect(result.isBible).toBe(false)
