@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
-import { parseMarkdownText } from './document'
+import { markdownToParagraphs, parseDocument, parseMarkdownText, type DocumentModel, type Word } from './document'
 import { createEngine } from './engine'
+import { layoutLadderPixels, layoutReaderPixels } from './layouts'
 
-function withCanvas(source: string, run: (fixture: {
+function withCanvas(source: string | DocumentModel, run: (fixture: {
   engine: ReturnType<typeof createEngine>
   flushFrame: () => void
   pendingTimers: () => number
@@ -10,6 +11,8 @@ function withCanvas(source: string, run: (fixture: {
   setMaxWidth: (width: number) => void
   focusSentence: (index: number) => void
   click: (x: number, y: number) => void
+  move: (x: number, y: number) => void
+  paintErrors: string[]
   images: TestImage[]
   drawnImages: { width: number; height: number }[]
   drawnText: { text: string; x: number; y: number; alpha: number }[]
@@ -25,6 +28,10 @@ function withCanvas(source: string, run: (fixture: {
   const scales: number[] = []
   const bars: { x: number; y: number; width: number; height: number }[] = []
   const screenBars: { x: number; y: number; width: number; height: number; alpha: number }[] = []
+  const paintErrors: string[] = []
+  const finite = (call: string, ...values: number[]) => {
+    if (!values.every(Number.isFinite) && paintErrors.length < 20) paintErrors.push(`${call}(${values.join(', ')})`)
+  }
   let matrix = { k: 1, x: 0, y: 0 }
   const saved: typeof matrix[] = []
   const frames = new Map<number, FrameRequestCallback>()
@@ -56,11 +63,13 @@ function withCanvas(source: string, run: (fixture: {
     translate(x: number, y: number) { matrix = { k: matrix.k, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k } },
     scale(x: number) { scales.push(x); matrix = { ...matrix, k: matrix.k * x } },
     fillRect(x: number, y: number, width: number, height: number) {
+      finite('fillRect', x, y, width, height)
       bars.push({ x, y, width, height })
       screenBars.push({ x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: width * matrix.k, height: height * matrix.k, alpha: this.globalAlpha })
     },
-    fillText(text: string, x: number, y: number) { drawnText.push({ text, x, y, alpha: this.globalAlpha }) },
-    drawImage(_image: unknown, _x: number, _y: number, width: number, height: number) {
+    fillText(text: string, x: number, y: number) { finite('fillText', x, y); drawnText.push({ text, x, y, alpha: this.globalAlpha }) },
+    drawImage(_image: unknown, x: number, y: number, width: number, height: number) {
+      finite('drawImage', x, y, width, height)
       drawnImages.push({ width, height })
     },
   }
@@ -85,7 +94,7 @@ function withCanvas(source: string, run: (fixture: {
 
   let engine: ReturnType<typeof createEngine> | undefined
   try {
-    const instance = createEngine({ canvas, words: parseMarkdownText(source) })
+    const instance = createEngine({ canvas, words: typeof source === 'string' ? parseMarkdownText(source) : source })
     engine = instance
     instance.start()
     run({
@@ -105,6 +114,8 @@ function withCanvas(source: string, run: (fixture: {
       setMaxWidth: instance.setMaxWidth,
       focusSentence: (index) => instance.setSentence(index, { snap: true }),
       click: (offsetX, offsetY) => listeners.get('click')?.({ offsetX, offsetY }),
+      move: (offsetX, offsetY) => listeners.get('mousemove')?.({ offsetX, offsetY }),
+      paintErrors,
       images,
       drawnImages,
       drawnText,
@@ -824,5 +835,194 @@ test('each marked sentence gets one tick in the left margin at reading size, as 
     engine.setThread([39, 44, 50])
     for (let i = 0; i < 80; i++) flushFrame()
     expect(ticks([39, 41, 50])).toHaveLength(2)
+  })
+})
+
+function seeded(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const VOCAB = ['the', 'river', 'ran', 'past', 'a', 'mill', 'and', 'it', 'is', 'quiet.', 'iiii', 'Wmmmm', 'over', 'hill;', 'Mr.', 'end!', 'why?', 'stone,', 'light', 'window']
+
+function bookMarkdown(seed: number, words: number): string {
+  const r = seeded(seed)
+  const pick = () => VOCAB[Math.floor(r() * VOCAB.length)]
+  const out: string[] = []
+  let made = 0
+  while (made < words) {
+    const roll = r()
+    if (roll < 0.05) out.push(`# Book ${out.length} ${pick()}`)
+    else if (roll < 0.12) out.push(`## Part ${out.length} ${pick()} ${pick()}`)
+    else if (roll < 0.15) out.push(`![${r() < 0.5 ? '' : 'map'}](http://e.com/${Math.floor(r() * 4)}.png)`)
+    else if (roll < 0.22) out.push(`- ${Array.from({ length: 2 + Math.floor(r() * 10) }, pick).join(' ')}`)
+    else {
+      const n = 3 + Math.floor(r() * 90)
+      const para: string[] = []
+      for (let i = 0; i < n; i++) {
+        const w = pick()
+        const style = r()
+        para.push(style < 0.03 ? `**${w}**` : style < 0.06 ? `*${w}*` : style < 0.075 ? `![](http://e.com/${Math.floor(r() * 4)}.png)` : style < 0.08 ? 'super' + 'long'.repeat(10 + Math.floor(r() * 30)) : w)
+      }
+      out.push(para.join(' '))
+      made += n
+    }
+  }
+  return out.join('\n\n')
+}
+
+const bookModel = (markdown: string) => parseDocument(markdownToParagraphs(markdown), true)
+
+type Inspect = ReturnType<ReturnType<typeof createEngine>['inspect']>
+
+function oracleMismatch(info: Inspect, oracle: DocumentModel, loaded: Map<string, { w: number; h: number }>): { mismatch: string | null; compared: number } {
+  const p = info.params
+  if (!p) return { mismatch: null, compared: 0 }
+  const words: Word[] = info.words.map(w => oracle.words[w.tokenIndex])
+  const bodyPx = Math.max(1, Math.round(p.fontSize))
+  const fallbackW = Math.max(1, Math.min(p.maxWidth, 360))
+  const fallbackH = Math.max(p.lineH, Math.round(fallbackW * 0.6))
+  for (const w of words) {
+    if (w.imageUrl) {
+      const size = loaded.get(w.imageUrl)
+      const scale = size ? Math.min(1, p.maxWidth / size.w) : 1
+      const drawW = size ? Math.round(size.w * scale) : fallbackW
+      const drawH = size ? Math.round(size.h * scale) : fallbackH
+      w.imageW = drawW
+      w.imageH = drawH
+      w.pixelWidth = Math.max(1, drawW)
+      w.breakAfter = true
+      w.breakAfterRows = Math.max(1, Math.ceil(drawH / p.lineH))
+      continue
+    }
+    const tail = w.baseScale > 1.03 && w.displayText.endsWith(' ')
+    const text = tail ? w.displayText.trimEnd() : w.displayText
+    const raw = (text.length - (text.split('i').length - 1) / 2) / 2
+    const unit = raw > 0 ? raw : 1 / 100
+    w.pixelWidth = w.baseScale === 1 ? unit * bodyPx : unit * Math.max(1, Math.round(p.fontSize * w.baseScale)) + (tail ? p.spaceW : 0)
+  }
+  const ctx = {
+    model: oracle,
+    metrics: { charW: 10, lineH: p.lineH, maxCols: p.maxWidth, padX: 0, padY: 0, spaceW: p.spaceW },
+    words,
+    paragraphBreakRows: p.paragraphBreakRows,
+    pin: p.pin,
+    gapRows: p.gapRows,
+  }
+  const { maxRow } = p.indentShare > 0 ? layoutLadderPixels(ctx) : layoutReaderPixels(ctx)
+  if (maxRow !== info.maxRow) return { mismatch: `maxRow ${info.maxRow} vs oracle ${maxRow}`, compared: 0 }
+  let compared = 0
+  for (const b of info.placed) {
+    for (let i = info.blockStart[b]; i < info.blockStart[b + 1]; i++) {
+      const got = info.words[i]
+      const want = words[i]
+      if (!Object.is(got.targetX, want.targetX) || !Object.is(got.targetY, want.targetY) || !Object.is(got.pixelWidth, want.pixelWidth)) {
+        return { mismatch: `word ${i} "${got.displayText}": engine (${got.targetX}, ${got.targetY}, ${got.pixelWidth}) oracle (${want.targetX}, ${want.targetY}, ${want.pixelWidth})`, compared }
+      }
+      compared++
+    }
+  }
+  return { mismatch: null, compared }
+}
+
+function poisonUnplaced(model: DocumentModel) {
+  for (const w of model.words) {
+    w.targetX = Number.NaN
+    w.targetY = Number.NaN
+    if (!w.imageUrl) w.pixelWidth = Number.NaN
+  }
+}
+
+test('every word the engine places matches a full layout of the same text, and no word is read before it is placed', () => {
+  const docs = [
+    { seed: 11, words: 1500 },
+    { seed: 23, words: 4000 },
+    { seed: 37, words: 800 },
+    { seed: 59, words: 30000 },
+  ]
+  let compared = 0
+  let checks = 0
+  for (const doc of docs) {
+    const markdown = bookMarkdown(doc.seed, doc.words)
+    const model = bookModel(markdown)
+    const oracle = bookModel(markdown)
+    const loaded = new Map<string, { w: number; h: number }>()
+    const r = seeded(doc.seed * 31)
+    const int = (lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1))
+    withCanvas(model, ({ engine, flushFrame, resize, setMaxWidth, click, move, paintErrors, images }) => {
+      const frames = (n: number) => { for (let i = 0; i < n; i++) flushFrame() }
+      const sentence = () => int(0, model.sentenceCount - 1)
+      const terms = ['river', 'mill', 'quiet', 'iiii', 'stone', 'part']
+      const actions: [string, () => void][] = [
+        ['width', () => setMaxWidth(int(250, 1000))],
+        ['font', () => engine.commit({ fontSizing: { kind: 'manual', size: int(12, 40) } })],
+        ['jump', () => engine.setSentence(sentence(), { snap: r() < 0.5 })],
+        ['glide', () => { engine.goToGlobal(sentence()); frames(int(1, 4)) }],
+        ['next', () => { engine.nextSentence(); engine.nextSentence() }],
+        ['prev', () => engine.prevSentence()],
+        ['map', () => { engine.setZoom(0); frames(int(5, 200)) }],
+        ['half zoom', () => engine.setZoom(0.3 + r() * 0.5)],
+        ['zoom in', () => engine.setZoom(1)],
+        ['map click', () => { if (engine.getZoom() < 1) click(int(0, 1023), int(0, 599)) }],
+        ['map hover', () => move(int(0, 1023), int(0, 599))],
+        ['map column', () => engine.stepColumn(r() < 0.5 ? -1 : 1)],
+        ['map scroll', () => engine.scrollMap(int(-200, 200))],
+        ['swipe', () => engine.scrollBy(int(-300, 300), r() < 0.5)],
+        ['search', () => engine.setSearch(terms[int(0, terms.length - 1)])],
+        ['marks', () => engine.setMarks([sentence(), sentence(), sentence()])],
+        ['gather', () => engine.setThread(engine.setSearch(terms[int(0, terms.length - 1)]))],
+        ['unfold', () => engine.setThread(null)],
+        ['ladder', () => engine.setBeat(r() < 0.5 ? 'ladder' : 'reader')],
+        ['resize', () => resize(int(500, 1600), int(400, 1000))],
+        ['font family', () => engine.commit({ fontFamily: r() < 0.5 ? 'Other' : '' })],
+        ['image', () => {
+          const image = images.find(img => img.naturalWidth === 0)
+          if (!image) return
+          const size = { w: int(1, 1400), h: int(1, 900) }
+          loaded.set((image as unknown as { src: string }).src, size)
+          image.load(size.w, size.h)
+        }],
+        ['paragraph rows', () => {
+          const rows = engine.getParagraphRows(int(0, model.wordsByParagraph.length - 1))
+          if (rows) expect(rows.maxRow).toBeGreaterThanOrEqual(rows.minRow)
+        }],
+      ]
+      frames(3)
+      for (let step = 0; step < 60; step++) {
+        const [name, act] = actions[int(0, actions.length - 1)]
+        engine.inspect().forget()
+        poisonUnplaced(model)
+        act()
+        frames(r() < 0.2 ? 120 : int(1, 12))
+        const where = `doc ${doc.seed} step ${step} ${name}`
+        expect(`${where} ${paintErrors.join(' ')}`).toBe(`${where} `)
+        const result = oracleMismatch(engine.inspect(), oracle, loaded)
+        expect(`${where} ${result.mismatch}`).toBe(`${where} null`)
+        compared += result.compared
+        checks++
+      }
+    })
+  }
+  expect(checks).toBe(docs.length * 60)
+  expect(compared).toBeGreaterThan(20000)
+})
+
+test('a width change on a long text places only the paragraphs near the screen', () => {
+  const model = bookModel(bookMarkdown(59, 30000))
+  withCanvas(model, ({ engine, flushFrame, setMaxWidth }) => {
+    engine.setSentence(Math.floor(model.sentenceCount / 2), { snap: true })
+    for (let i = 0; i < 10; i++) flushFrame()
+    const before = engine.inspect().placements
+    setMaxWidth(540)
+    for (let i = 0; i < 3; i++) flushFrame()
+    const info = engine.inspect()
+    expect(info.placed.length).toBeGreaterThan(0)
+    expect(info.placements - before).toBeLessThan(info.blockCount * 0.05)
   })
 })

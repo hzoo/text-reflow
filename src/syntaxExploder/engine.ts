@@ -921,6 +921,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       fontFamily = update.fontFamily || defaultFontFamily
       renderState.fontFamily = fontFamily
       unitWidths.fill(0)
+      unitsVersion++
       needsLayout = true
       shouldAnchor = true
     }
