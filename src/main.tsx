@@ -75,7 +75,7 @@ if (isLite) {
     viewMode$.value = 'paragraph'
   }
   const initialSentence = globalSentence$.value
-  const localSentence = initialSentence !== null && viewMode$.value === 'paragraph'
+  const localSentence = initialSentence !== null && isMobile()
     ? mapSentenceToParagraph(initialSentence, sentenceCounts$.value).localSentence
     : initialSentence
   applyEngineScope(engine)
@@ -99,6 +99,7 @@ if (isLite) {
     engine.setBeat(initBeat)
     engine.setFocusStyle(initFocusStyle)
   }
+  engine.setIsolate(viewMode$.value === 'paragraph' && !isMobile())
   engine.start(localSentence ?? undefined)
 
   // --- Preact render ---

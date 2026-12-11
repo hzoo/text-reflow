@@ -582,33 +582,37 @@ test('a very large text draws its map as paragraph blocks, far fewer marks than 
   })
 })
 
-test('switching to one paragraph keeps its words where they were on screen and lets them glide', () => {
+test('showing one paragraph fades the others out and moves nothing', () => {
   const source = ['Rain', 'Wind', 'Snow', 'Fog', 'Hail', 'Sun', 'Frost', 'Mist'].map(name =>
     `${name} came over the hill. ${name} stayed a while longer. ${name} left before morning came.`).join('\n\n')
   withCanvas(source, ({ engine, flushFrame, focusSentence, drawnText }) => {
     focusSentence(13)
     for (let i = 0; i < 200; i++) flushFrame()
-    drawnText.length = 0
-    engine.setFocusStyle('gray')
-    flushFrame()
-    const before = drawnText.find(entry => entry.text.startsWith('Hail'))!
+    let gray = false
+    const draw = () => {
+      drawnText.length = 0
+      gray = !gray
+      engine.setFocusStyle(gray ? 'gray' : 'highlight')
+      flushFrame()
+      return { hail: drawnText.find(entry => entry.text.startsWith('Hail'))!, fog: drawnText.some(entry => entry.text.startsWith('Fog')) }
+    }
+    const before = draw()
+    expect(before.fog).toBe(true)
 
-    drawnText.length = 0
-    engine.commit({ scope: { mode: 'paragraph', paragraphIndex: 4, sentenceOffset: 12, sentenceCount: 3 } }, { snap: false })
-    engine.setSentence(1)
-    flushFrame()
-    const first = drawnText.find(entry => entry.text.startsWith('Hail'))!
-    expect(drawnText.some(entry => entry.text.startsWith('Fog'))).toBe(false)
-    expect(Math.abs(first.y - before.y)).toBeLessThan(5)
-    expect(Math.abs(first.x - before.x)).toBeLessThan(5)
+    engine.setIsolate(true)
+    const first = draw()
+    expect(first.fog).toBe(true)
+    expect(first.hail.y).toBe(before.hail.y)
+    for (let i = 0; i < 120; i++) flushFrame()
+    const alone = draw()
+    expect(alone.fog).toBe(false)
+    expect(alone.hail.x).toBe(before.hail.x)
+    expect(alone.hail.y).toBe(before.hail.y)
 
-    for (let i = 0; i < 300; i++) flushFrame()
-    drawnText.length = 0
-    engine.commit({ scope: { mode: 'full', paragraphBreakRows: 1 } }, { snap: false })
-    engine.setSentence(13)
-    flushFrame()
-    const back = drawnText.find(entry => entry.text.startsWith('Hail'))!
-    expect(Math.abs(back.y - before.y)).toBeLessThan(5)
-    expect(drawnText.some(entry => entry.text.startsWith('Fog'))).toBe(true)
+    engine.setIsolate(false)
+    for (let i = 0; i < 120; i++) flushFrame()
+    const back = draw()
+    expect(back.fog).toBe(true)
+    expect(back.hail.y).toBe(before.hail.y)
   })
 })

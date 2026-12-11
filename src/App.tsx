@@ -20,6 +20,7 @@ import {
   viewMode$,
   setViewMode,
   maxWidth$,
+  isMobile,
   fullPush$,
   fontSizing$,
   beat$,
@@ -68,7 +69,6 @@ export function App({ engine }: AppProps) {
     model: document$.peek(),
     mode: viewMode$.peek(),
   })
-  const lastScope = useRef(initialScope.current)
 
   // Input handling
   useEngineInput({
@@ -110,6 +110,7 @@ export function App({ engine }: AppProps) {
 
     // Set runtime properties
     engine.setFocusStyle(focusStyle$.value)
+    engine.setIsolate(viewMode$.value === 'paragraph' && !isMobile())
     engine.setFullFocusPush(fullPush$.value)
     engine.setMoveSpeed(moveSpeed$.value)
     engine.setPanSpeed(panSpeed$.value)
@@ -122,15 +123,13 @@ export function App({ engine }: AppProps) {
     if (!engine) return
     const entry = activeEntry$.value
     const model = document$.value
-    const mode = viewMode$.value
+    const mode = scopedView()
     if (mode === 'paragraph') void currentPara$.value
     void markdownMode$.value
     const initial = initialScope.current
     initialScope.current = null
-    const last = lastScope.current
-    lastScope.current = { entry, model, mode }
     if (initial?.entry === entry && initial.model === model && initial.mode === mode) return
-    applyEngineScope(engine, { snap: !(last && last.entry === entry && last.model === model && last.mode !== mode) })
+    applyEngineScope(engine)
   })
 
   useSignalEffect(() => {
@@ -227,10 +226,14 @@ export function App({ engine }: AppProps) {
   )
 }
 
+function scopedView(): 'full' | 'paragraph' {
+  return viewMode$.value === 'paragraph' && isMobile() ? 'paragraph' : 'full'
+}
+
 export function applyEngineScope(engine: Engine, opts: { snap?: boolean } = { snap: true }) {
   const counts = sentenceCounts$.value
   const paragraphIndex = currentPara$.value
-  const view = viewMode$.value
+  const view = scopedView()
   const isMarkdown = markdownMode$.value
   const nextDoc = document$.value
   const global = untracked(() => globalSentence$.value)
@@ -274,7 +277,7 @@ function rememberPlace(sentence: number) {
 
 function goToSentence(engine: Engine, sentence: number | null) {
   batch(() => {
-    if (viewMode$.value !== 'paragraph' || sentence === null) {
+    if (scopedView() !== 'paragraph' || sentence === null) {
       engine.setSentence(sentence)
       return
     }
@@ -324,7 +327,7 @@ function restartReading(engine: Engine) {
 }
 
 function moveScopedParagraph(engine: Engine, direction: -1 | 1): boolean {
-  if (viewMode$.value !== 'paragraph') return false
+  if (scopedView() !== 'paragraph') return false
   const target = currentPara$.value + direction
   if (target < 0 || target >= sentenceCounts$.value.length) return false
   batch(() => {
@@ -335,7 +338,7 @@ function moveScopedParagraph(engine: Engine, direction: -1 | 1): boolean {
 }
 
 function jumpParagraph(engine: Engine, direction: -1 | 1) {
-  if (viewMode$.value === 'paragraph') {
+  if (scopedView() === 'paragraph') {
     moveScopedParagraph(engine, direction)
     return
   }

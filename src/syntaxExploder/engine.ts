@@ -253,6 +253,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const focusFade = new Map<number, number>()
   let wrapPin: { word: Word; x: number } | null = null
   let reflowDip = 0
+  let isolate = false
+  let isolateAmount = 0
+  const paragraphShow = new Map<number, number>()
   let searchHits: Int32Array | null = null
   let searchText: string[] | null = null
   let onJump: ((fromGlobalSentence: number) => void) | null = null
@@ -797,15 +800,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       invalidate()
     }
 
-    const glideFrom = running && update.scope && !modelChanged && update.scope.mode !== scope.mode && opts.snap === false
-      ? { words: visibleWords, padX: animPadX, padY: animPadY, panY: animPanY, lineH: metrics.lineH }
-      : null
-
     if (update.scope && (modelChanged || !sameScope(scope, update.scope))) {
       prevAnimStart = prevAnimEnd = prevFocusStart = prevFocusEnd = 0
-      const focusedGlobal = hoveredSentenceGlobal()
       applyScope(update.scope)
-      if (glideFrom && focusedGlobal !== null) hoveredSentence = clampIndex(focusedGlobal - sentenceOffset, sentenceCountInScope)
       needsLayout = true
       scopeChanged = true
       if (modelChanged) shouldAnchor = false
@@ -824,22 +821,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (running) layoutForSettings(useAnchor)
     else layoutCurrentBeat(true, useAnchor)
     // New model: always snap. Scope changes: snap words but preserve camera animation.
-    if (glideFrom && visibleWords.length > 0 && glideFrom.words.length > 0) {
-      const kept = glideFrom.words.length <= visibleWords.length ? glideFrom.words : visibleWords
-      const rowShift = (glideFrom.padY + glideFrom.panY - metrics.padY - panY) / metrics.lineH
-      const rowScale = glideFrom.lineH / metrics.lineH
-      for (let i = 0; i < kept.length; i++) {
-        const w = kept[i]
-        w.animY = rowShift + w.animY * rowScale
-        w.animX += glideFrom.padX - metrics.padX
-      }
-      animPadX = metrics.padX
-      animPadY = metrics.padY
-      animPanY = panY
-      prevAnimStart = kept[0].tokenIndex - visibleWords[0].tokenIndex
-      prevAnimEnd = prevAnimStart + kept.length
-      reflowDip = 1
-    } else if (modelChanged || opts.snap) snapToTargets()
+    if (modelChanged || opts.snap) snapToTargets()
     else if (scopeChanged) snapWordsToTargets()
     notifyStateChange()
     invalidate()
@@ -1312,6 +1294,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.globalAlpha = 0.28 + 0.6 * (1 - textAlpha)
     for (let h = firstHit; h < hits.length && hits[h] < base + end; h++) {
       const w = words[hits[h] - base]
+      if (hiddenByIsolate(w)) continue
       const width = Math.max(minSize, w.pixelWidth - (w.spaceAfter ? metrics.spaceW : 0))
       const height = Math.max(minSize, lineH * w.baseScale)
       const y = originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2
@@ -1320,7 +1303,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (textAlpha > 0) {
       ctx.fillStyle = theme.text
       ctx.globalAlpha = textAlpha
-      for (let h = firstHit; h < hits.length && hits[h] < base + end; h++) drawWordPlain(words[hits[h] - base])
+      for (let h = firstHit; h < hits.length && hits[h] < base + end; h++) {
+        if (!hiddenByIsolate(words[hits[h] - base])) drawWordPlain(words[hits[h] - base])
+      }
     }
     ctx.globalAlpha = 1
     ctx.fillStyle = theme.text
@@ -1357,8 +1342,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       return best ? best.sentenceIndex - sentenceOffset : null
     }
     const { start, end } = findVisibleRange(words, renderState, 0)
+    const focusedOnly = isolateAmount > 0.5 && fontSize * animZoom >= ZOOM_TEXT_FULL_PX ? focusedParagraph() : -1
     for (let i = start; i < end; i++) {
       const w = words[i]
+      if (focusedOnly >= 0 && w.paragraphIndex !== focusedOnly) continue
       const top = w.animY * metrics.lineH + w.focusDy
       const dy = y < top ? top - y : Math.max(0, y - top - wordRowSpan(w) * metrics.lineH)
       const dx = x < w.animX ? w.animX - x : Math.max(0, x - w.animX - w.pixelWidth)
@@ -1487,6 +1474,36 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       reflowDip = reflowDip < 0.01 ? 0 : reflowDip * Math.exp(-dt / 0.16)
     }
 
+    const wasShowingAll = isolateAmount < 0.01
+    const isolateTarget = isolate ? 1 : 0
+    if (isolateAmount !== isolateTarget) {
+      active = true
+      const next = isolateAmount + (isolateTarget - isolateAmount) * -Math.expm1(-dt / 0.09)
+      isolateAmount = Math.abs(isolateTarget - next) < 0.005 ? isolateTarget : next
+    }
+    if (isolateAmount === 0) {
+      paragraphShow.clear()
+    } else {
+      const paragraph = focusedParagraph()
+      if (paragraph >= 0 && !paragraphShow.has(paragraph)) paragraphShow.set(paragraph, wasShowingAll ? 1 : 0)
+      const showRise = -Math.expm1(-dt / 0.09)
+      const showFall = -Math.expm1(-dt / 0.07)
+      for (const [shown, amount] of paragraphShow) {
+        if (shown === paragraph) {
+          if (amount < 1) {
+            active = true
+            paragraphShow.set(shown, amount > 0.995 ? 1 : amount + (1 - amount) * showRise)
+          }
+        } else if (amount < 0.01) {
+          active = true
+          paragraphShow.delete(shown)
+        } else {
+          active = true
+          paragraphShow.set(shown, amount - amount * showFall)
+        }
+      }
+    }
+
     const focused = hoveredSentenceGlobal()
     if (focused !== null && !focusFade.has(focused)) focusFade.set(focused, 0)
     const rise = -Math.expm1(-dt * focusSpeed / 0.04)
@@ -1511,6 +1528,29 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     focusFade.clear()
     const focused = hoveredSentenceGlobal()
     if (focused !== null) focusFade.set(focused, 1)
+    isolateAmount = isolate ? 1 : 0
+    paragraphShow.clear()
+    if (isolate && focused !== null) paragraphShow.set(focusedParagraph(), 1)
+  }
+
+  function focusedParagraph(): number {
+    const focused = hoveredSentenceGlobal()
+    return focused === null ? -1 : model.wordsBySentence[focused]?.[0]?.paragraphIndex ?? -1
+  }
+
+  function paragraphAlpha(paragraphIndex: number): number {
+    return isolateAmount === 0 ? 1 : 1 - isolateAmount * (1 - (paragraphShow.get(paragraphIndex) ?? 0))
+  }
+
+  function hiddenByIsolate(w: Word): boolean {
+    return isolateAmount > 0.5 && fontSize * animZoom >= ZOOM_TEXT_FULL_PX && w.paragraphIndex !== focusedParagraph()
+  }
+
+  function setIsolate(next: boolean) {
+    if (next === isolate) return
+    isolate = next
+    if (!running) settleFocusFade()
+    invalidate()
   }
 
   function drawSentenceRun(words: Word[], from: number, to: number, amount: number, textAlpha: number) {
@@ -1627,7 +1667,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (textAlpha < 1) drawLineBars(words, start, end, hoveredGlobal, 1 - textAlpha)
 
     if (textAlpha > 0) {
-      if (hoveredGlobal === null || focusStyle === 'none') {
+      if (hoveredGlobal === null || (focusStyle === 'none' && isolateAmount === 0)) {
         ctx.globalAlpha = textAlpha
         for (let i = start; i < end; i++) drawWordPlain(words[i])
       } else {
@@ -1636,7 +1676,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
           const sentence = words[from].sentenceIndex
           let to = from + 1
           while (to < end && words[to].sentenceIndex === sentence) to++
-          drawSentenceRun(words, from, to, focusFade.get(sentence) ?? 0, textAlpha)
+          const shown = paragraphAlpha(words[from].paragraphIndex)
+          if (shown > 0.01) {
+            if (focusStyle === 'none') {
+              ctx.globalAlpha = textAlpha * shown
+              for (let i = from; i < to; i++) drawWordPlain(words[i])
+            } else {
+              drawSentenceRun(words, from, to, focusFade.get(sentence) ?? 0, textAlpha * shown)
+            }
+          }
           from = to
         }
       }
@@ -1787,6 +1835,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     stepColumn,
     scrollMap,
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
+    setIsolate,
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },
     commit,
     destroy,
