@@ -1051,3 +1051,36 @@ test('on the map of a long text, marks far from the sentence being read are draw
     expect(engine.getGlobalSentence()!).toBeGreaterThan(model.sentenceCount / 2)
   })
 })
+
+test('in a window too narrow for a second column, reading, stepping, swiping, clicking and a slight zoom paint exactly what they always did', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, click, drawnText, screenBars }) => {
+    const frames: string[] = []
+    const record = () => {
+      drawnText.length = 0
+      screenBars.length = 0
+      flushFrame()
+      frames.push(JSON.stringify([drawnText, screenBars]))
+    }
+    focusSentence(200)
+    record()
+    for (let i = 0; i < 10; i++) {
+      engine.nextSentence()
+      record()
+      record()
+    }
+    engine.scrollBy(90, true)
+    record()
+    for (let i = 0; i < 40; i++) flushFrame()
+    record()
+    click(300, 120)
+    record()
+    record()
+    engine.setZoom(0.9)
+    for (let i = 0; i < 6; i++) record()
+    engine.setSearch('hill')
+    engine.setMarks([210, 212])
+    record()
+    expect(frames.length).toBe(32)
+    expect(Bun.hash(frames.join('\n')).toString(36)).toMatchSnapshot()
+  })
+})
