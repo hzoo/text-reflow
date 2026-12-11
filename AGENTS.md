@@ -25,7 +25,8 @@ The focused unit should feel physically anchored while surrounding text adapts.
 - Focus sentence must remain deterministic during navigation.
 - Desktop reflow changes should preserve the focused sentence as the visual anchor.
 - Every desktop action animates smoothly at 60fps, including font, width, and zoom changes; nothing snaps or hitches.
-- Zooming out keeps the focused sentence pinned while its words are readable; once the text has become a map, the map may centre itself, moving only with the zoom level, and zooming back in returns the sentence to the middle. All of it stays at 60fps.
+- When the window is wider than the reading column, the text that has scrolled out of sight continues in dimmer columns to the left (before) and right (after); the focused sentence's column stays in the middle and the sentence stays pinned.
+- Zooming out adds columns while words are readable; once the text has become a map, the map may centre itself, moving only with the zoom level, and zooming back in returns the sentence to the middle. All of it stays at 60fps.
 - Mobile must prioritize speed, legibility, and viewport efficiency over animation flourish.
 - Mobile controls should stay minimal and should not compete with the reading surface.
 - Layout/runtime decisions should reduce per-frame work and avoid unnecessary allocations.
