@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { markdownToParagraphs, markdownToReadingText, parseDocument, parseMarkdownText, parseText, type DocumentModel, type Word } from './document'
 import { layoutLadderPixels, layoutReaderPixels } from './layouts'
 import type { LayoutContext, Metrics } from './experiments'
-import { blockOfRow, buildFlow, lineAtRow, measureFlow, placeBlock, type Flow, type FlowLayout, type FlowParams } from './flow'
+import { blockOfRow, blockOfWord, buildFlow, lineAtRow, measureFlow, placeBlock, type Flow, type FlowLayout, type FlowParams } from './flow'
 
 function rng(seed: number): () => number {
   let a = seed >>> 0
@@ -225,6 +225,7 @@ function tableMismatch(c: Case, s: Setup, flow: Flow, layout: FlowLayout): strin
   for (let b = 0; b < flow.blockCount; b++) {
     const first = words[flow.blockStart[b]]
     if (layout.blockRow[b] !== first.targetY) return `blockRow[${b}] ${layout.blockRow[b]} vs ${first.targetY}`
+    for (let i = flow.blockStart[b]; i < flow.blockStart[b + 1]; i++) if (blockOfWord(flow, i) !== b) return `blockOfWord(${i}) = ${blockOfWord(flow, i)}, block ${b}`
     const found = blockOfRow(layout, first.targetY)
     if (found < b || layout.blockRow[found] !== first.targetY) return `blockOfRow(${first.targetY}) = ${found}, block ${b}`
   }

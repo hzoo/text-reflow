@@ -443,3 +443,7 @@ export function blockOfRow(layout: FlowLayout, row: number): number {
 export function lineAtRow(layout: FlowLayout, row: number): number {
   return lastAtMost(layout.lineRow, layout.lineCount, row)
 }
+
+export function blockOfWord(flow: Flow, index: number): number {
+  return lastAtMost(flow.blockStart, flow.blockCount, index)
+}

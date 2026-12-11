@@ -754,7 +754,10 @@ test('unfolding a thread puts every word back where it was, and still does after
   const source = chapters(8, 6)
   withCanvas(source, ({ engine, flushFrame, setMaxWidth }) => {
     const words = engine.getModel().words
-    const place = () => words.map(w => `${w.targetX},${w.targetY}`).join(' ')
+    const place = () => {
+      engine.inspect().placeAll()
+      return words.map(w => `${w.targetX},${w.targetY}`).join(' ')
+    }
     const before = place()
     const hits = engine.setSearch('Fog')
     engine.setThread(hits)

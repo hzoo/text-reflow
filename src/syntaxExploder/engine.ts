@@ -1,5 +1,6 @@
-import { BEATS, type BeatId, type FocusStyleId, type Metrics } from './experiments'
-import { createRenderer, findVisibleRange, type CanvasTheme } from './engine-render'
+import type { BeatId, FocusStyleId, Metrics } from './experiments'
+import { createRenderer, type CanvasTheme } from './engine-render'
+import { blockOfRow, blockOfWord, buildFlow, lineAtRow, measureFlow, placeBlock, type Flow, type FlowLayout, type FlowParams } from './flow'
 import type { DocumentModel, Word } from './document'
 import { computeNextIndex, computePrevIndex, computeLastIndex, clampIndex } from './engine-sentences'
 
@@ -30,6 +31,8 @@ type EngineStateUpdate = {
   bottomReserve?: number
   debug?: boolean
 }
+
+type Sequence = { flow: Flow; placed: Int32Array; units: number }
 
 type LayoutScope =
   | { mode: 'full'; paragraphBreakRows: number }
@@ -116,6 +119,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const WIDTH_REFERENCE_PX = 100
   let widthIds = new Int32Array(0)
   let unitWidths = new Float64Array(0)
+  let unitsVersion = 0
+  let sequence: Sequence
+  let fullSequence: Sequence | null = null
+  let layout: FlowLayout | undefined
+  let measured: Flow | null = null
+  let params: FlowParams
+  let epoch = 0
+  let placements = 0
+  const FOCUS_REACH_PX = 32
 
   // Performance timing metrics (exposed for HUD)
   // Rolling average over last N samples
@@ -135,10 +147,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (arr.length === 0) return 0
     return arr.reduce((a, b) => a + b, 0) / arr.length
   }
-
-  let sentenceMinRow = new Int32Array(0)
-  let sentenceMaxRow = new Int32Array(0)
-
 
   // Cached sentence centers for magnify mode
   const imageCache = new Map<string, ImageCacheEntry>()
@@ -273,8 +281,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let runStartCol = new Int32Array(0)
   let runLabels: string[] = []
   let runFits: ({ ends: number[]; widths: number[]; full: number } | null)[] = []
-  let lineWord = new Int32Array(0)
-  let lineRow = new Int32Array(0)
   let lineCut = new Uint8Array(0)
   let anchorCol = 0
   let anchorRow = 0
@@ -295,7 +301,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let hoverSentence = -1
   let preview: { sentence: number; width: number; font: string; lines: string[]; widths: number[] } | null = null
   let sections: { sentence: number; title: string }[] | null = null
-  let unfolded: { words: Word[]; x: Float64Array; y: Int32Array; maxRow: number; minRows: typeof sentenceMinRow; maxRows: typeof sentenceMinRow } | null = null
+  let keptPin: { pin: { word: Word; x: number } | null } | null = null
   let mapScroll = 0
 
   function applyDPR() {
@@ -383,6 +389,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       widthIds[i] = id
     }
     unitWidths = new Float64Array(index.size)
+    unitsVersion++
+    fullSequence = null
   }
 
   function headingTail(w: Word): boolean {
@@ -408,67 +416,162 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     metrics.padY = Math.max(16, Math.floor((availableHeight - blockH) / 2))
   }
 
-  function updateSentenceMetrics() {
-    const count = sentenceCountInScope
-    if (sentenceMinRow.length !== count) {
-      sentenceMinRow = new Int32Array(count)
-      sentenceMaxRow = new Int32Array(count)
-    }
-    sentenceMinRow.fill(2147483647)
-    sentenceMaxRow.fill(-1)
-
-    const words = visibleWords
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i]
-      const local = localOf(w.sentenceIndex)
-      if (local < 0 || local >= count) continue
-      const bottomRow = w.targetY + wordRowSpan(w) - 1
-      if (w.targetY < sentenceMinRow[local]) sentenceMinRow[local] = w.targetY
-      if (bottomRow > sentenceMaxRow[local]) sentenceMaxRow[local] = bottomRow
-    }
-
-    for (let i = 0; i < count; i++) {
-      if (sentenceMaxRow[i] < 0) sentenceMinRow[i] = sentenceMaxRow[i] = 0
-    }
+  function sequenceFor(words: Word[]): Sequence {
+    if (words === model.words && fullSequence) return fullSequence
+    const flow = buildFlow(words, widthIds)
+    const next = { flow, placed: new Int32Array(flow.blockCount), units: -1 }
+    if (words === model.words) fullSequence = next
+    return next
   }
 
-  function measureWords() {
-    const t0 = performance.now()
-    const words = visibleWords
+  function measureUnits(seq: Sequence) {
+    if (seq.units === unitsVersion) return
+    const { words, widthId, count } = seq.flow
     const table = unitWidths
-    const bodyPx = Math.max(1, Math.round(fontSize))
+    for (let i = 0; i < count; i++) {
+      const id = widthId[i]
+      if (table[id] === 0 && !words[i].imageUrl) table[id] = measureUnitWidth(words[i])
+    }
+    seq.units = unitsVersion
+    ctx.font = fontString
+  }
+
+  function sizeImages(flow: Flow) {
     const blockW = Number.isFinite(metrics.maxCols) ? metrics.maxCols : Math.max(200, window.innerWidth)
     const fallbackW = Math.max(1, Math.min(blockW, 360))
     const fallbackH = Math.max(metrics.lineH, Math.round(fallbackW * 0.6))
-
-    for (let i = 0; i < words.length; i++) {
-      const w = words[i]
-      if (w.imageUrl) {
-        const entry = imageCache.get(w.imageUrl)
-        let drawW = fallbackW
-        let drawH = fallbackH
-        if (entry && entry.status === 'loaded' && entry.naturalWidth > 0 && entry.naturalHeight > 0) {
-          const scale = Math.min(1, blockW / entry.naturalWidth)
-          drawW = Math.round(entry.naturalWidth * scale)
-          drawH = Math.round(entry.naturalHeight * scale)
-        }
-        w.imageW = drawW
-        w.imageH = drawH
-        w.pixelWidth = Math.max(1, drawW)
-        w.breakAfter = true
-        w.breakAfterRows = Math.max(1, Math.ceil(drawH / metrics.lineH))
-        continue
+    for (let k = 0; k < flow.images.length; k++) {
+      const w = flow.words[flow.images[k]]
+      const entry = imageCache.get(w.imageUrl!)
+      let drawW = fallbackW
+      let drawH = fallbackH
+      if (entry && entry.status === 'loaded' && entry.naturalWidth > 0 && entry.naturalHeight > 0) {
+        const scale = Math.min(1, blockW / entry.naturalWidth)
+        drawW = Math.round(entry.naturalWidth * scale)
+        drawH = Math.round(entry.naturalHeight * scale)
       }
-      const id = widthIds[w.tokenIndex]
-      let unit = table[id]
-      if (unit === 0) unit = table[id] = measureUnitWidth(w)
-      w.pixelWidth = w.baseScale === 1
-        ? unit * bodyPx
-        : unit * Math.max(1, Math.round(fontSize * w.baseScale)) + (headingTail(w) ? metrics.spaceW : 0)
+      w.imageW = drawW
+      w.imageH = drawH
+      w.pixelWidth = Math.max(1, drawW)
+      w.breakAfter = true
+      w.breakAfterRows = Math.max(1, Math.ceil(drawH / metrics.lineH))
     }
+  }
 
-    ctx.font = fontString
+  function measureLayout() {
+    const t0 = performance.now()
+    const flow = sequence.flow
+    sizeImages(flow)
+    measureUnits(sequence)
+    params = {
+      unitWidths,
+      fontSize,
+      spaceW: metrics.spaceW,
+      lineH: metrics.lineH,
+      maxWidth: metrics.maxCols,
+      indentShare: beat === 'ladder' ? 0.18 : 0,
+      paragraphBreakRows,
+      gapRows: thread ? THREAD_GAP_ROWS : 0,
+      pin: layoutPin(),
+    }
+    layout = measureFlow(flow, params, layout)
+    measured = flow
+    epoch++
     addPerfSample('updateWordColsMs', performance.now() - t0)
+  }
+
+  function laidOut(): boolean {
+    return measured === sequence.flow
+  }
+
+  function ensureBlock(b: number) {
+    if (sequence.placed[b] === epoch) return
+    placeBlock(sequence.flow, layout!, params, b)
+    sequence.placed[b] = epoch
+    placements++
+  }
+
+  function ensureWords(from: number, to: number) {
+    if (from >= to) return
+    const flow = sequence.flow
+    for (let b = blockOfWord(flow, from), last = blockOfWord(flow, to - 1); b <= last; b++) ensureBlock(b)
+  }
+
+  function ensureRows(top: number, bottom: number): { start: number; end: number } {
+    const { blockStart } = sequence.flow
+    const first = Math.max(0, blockOfRow(layout!, top))
+    const last = Math.max(first, blockOfRow(layout!, bottom))
+    for (let b = first; b <= last; b++) ensureBlock(b)
+    return { start: blockStart[first], end: blockStart[last + 1] }
+  }
+
+  function visibleRange(margin: number): { start: number; end: number } {
+    const words = visibleWords
+    if (words.length === 0 || !laidOut()) return { start: 0, end: 0 }
+    const lineH = metrics.lineH
+    const origin = animPadY + animPanY
+    const viewportTop = renderState.viewTop - margin
+    const viewportBottom = renderState.viewBottom + margin
+    const placed = ensureRows(
+      Math.floor((viewportTop - origin - FOCUS_REACH_PX) / lineH) - 3,
+      Math.ceil((viewportBottom - origin + FOCUS_REACH_PX) / lineH) + 1,
+    )
+    const wordTop = (w: Word) => origin + w.targetY * lineH + w.focusDy
+    let lo = placed.start
+    let hi = placed.end
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      const w = words[mid]
+      if (wordTop(w) + (w.imageH || lineH) * w.baseScale < viewportTop) lo = mid + 1
+      else hi = mid
+    }
+    const start = lo
+    hi = placed.end
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (wordTop(words[mid]) <= viewportBottom) lo = mid + 1
+      else hi = mid
+    }
+    return { start, end: lo }
+  }
+
+  function hotRange() {
+    return visibleRange(HOT_RANGE_MARGIN_ROWS * metrics.lineH)
+  }
+
+  function indexInFlow(word: Word): number {
+    if (visibleWords.length === 0) return -1
+    const index = indexOfWord(word)
+    return visibleWords[index] === word ? index : -1
+  }
+
+  function firstLineAtRow(lo: number, hi: number, row: number) {
+    return Math.max(lo, Math.min(hi, lineAtRow(layout!, Math.ceil(row) - 1) + 1))
+  }
+
+  function firstWordAtRow(lo: number, hi: number, row: number) {
+    return Math.max(lo, Math.min(hi, layout!.lineStart[lineAtRow(layout!, Math.ceil(row) - 1) + 1]))
+  }
+
+  function lineEndX(l: number): number {
+    const { words, widthId } = sequence.flow
+    const j = layout!.lineStart[l + 1] - 1
+    const w = words[j]
+    const width = w.imageUrl ? w.pixelWidth : layout!.idWidth[widthId[j]]
+    const x = Math.round(layout!.lineRight[l] - width + (w.spaceAfter ? metrics.spaceW : 0))
+    return x + Math.max(1, width)
+  }
+
+  function getParagraphRows(paragraphIndex: number): { minRow: number; maxRow: number } | null {
+    const first = model.wordsByParagraph[paragraphIndex]?.[0]
+    if (!first || !laidOut()) return null
+    const words = visibleWords
+    const index = indexInFlow(first)
+    if (index < 0) return null
+    let end = index + 1
+    while (end < words.length && words[end].paragraphIndex === paragraphIndex) end++
+    ensureWords(index, end)
+    return { minRow: words[index].targetY, maxRow: words[end - 1].targetY }
   }
 
   function applyScope(nextScope: LayoutScope) {
@@ -491,6 +594,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       // O(1) lookup via precomputed wordsByParagraph
       visibleWords = model.wordsByParagraph[paragraphIndex] || []
     }
+    if (sequence.flow.words !== visibleWords) sequence = sequenceFor(visibleWords)
 
     hoveredSentence = clampIndex(hoveredSentence, sentenceCountInScope)
 
@@ -514,36 +618,44 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return lo
   }
 
+  function sentenceSpan(sentence: number): { start: number; end: number } {
+    const local = localOf(sentence)
+    const first = model.wordsBySentence[sentence]?.[0]
+    const start = local < 0 || local >= sentenceCountInScope || !first ? -1 : indexInFlow(first)
+    if (start < 0) return { start: 0, end: 0 }
+    const words = visibleWords
+    let end = start + 1
+    while (end < words.length && words[end].sentenceIndex === sentence) end++
+    return { start, end }
+  }
+
   function getSentenceRowBounds(sentence: number): { minRow: number; maxRow: number } {
     const local = localOf(sentence)
-    if (local >= 0 && local < sentenceMinRow.length) {
-      return { minRow: sentenceMinRow[local], maxRow: sentenceMaxRow[local] }
-    }
-    const sentenceWords = model.wordsBySentence[sentence] ?? []
-    let minRow = Infinity
-    let maxRow = -Infinity
-    for (const w of sentenceWords) {
-      minRow = Math.min(minRow, w.targetY)
-      maxRow = Math.max(maxRow, w.targetY + wordRowSpan(w) - 1)
+    if (local < 0 || local >= sentenceCountInScope || !laidOut()) return { minRow: Infinity, maxRow: -Infinity }
+    const { start, end } = sentenceSpan(sentence)
+    if (start >= end) return { minRow: 0, maxRow: 0 }
+    ensureWords(start, end)
+    const words = visibleWords
+    let minRow = 2147483647
+    let maxRow = -1
+    for (let i = start; i < end; i++) {
+      const w = words[i]
+      const bottomRow = w.targetY + wordRowSpan(w) - 1
+      if (w.targetY < minRow) minRow = w.targetY
+      if (bottomRow > maxRow) maxRow = bottomRow
     }
     return { minRow, maxRow }
   }
 
-  /** Find word nearest to viewport center (for anchor fallback) */
-
   function findWordNearestViewportCenter(): Word | null {
+    if (!laidOut() || layout!.lineCount === 0) return null
+    const { lineRow, lineStart, lineCount } = layout!
     const centerScreenY = window.innerHeight / 2
-    let best: Word | null = null
-    let bestDist = Infinity
-    for (const w of visibleWords) {
-      const screenY = metrics.padY + w.targetY * metrics.lineH + panY
-      const dist = Math.abs(screenY - centerScreenY)
-      if (dist < bestDist) {
-        bestDist = dist
-        best = w
-      }
-    }
-    return best
+    const distance = (l: number) => Math.abs(metrics.padY + lineRow[l] * metrics.lineH + panY - centerScreenY)
+    let l = Math.max(0, lineAtRow(layout!, Math.floor((centerScreenY - metrics.padY - panY) / metrics.lineH)))
+    if (l + 1 < lineCount && distance(l + 1) < distance(l)) l++
+    ensureWords(lineStart[l], lineStart[l] + 1)
+    return visibleWords[lineStart[l]]
   }
 
   function hoveredSentenceGlobal(): number | null {
@@ -566,6 +678,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ensureImage: (url: string) => { ensureImage(url) },
     scaleEps: SCALE_EPS,
     getVisibleWords: () => visibleWords,
+    visibleRange,
     get animPadY() { return animPadY },
     get animPadX() { return animPadX },
     get animPanY() { return animPanY },
@@ -579,36 +692,29 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     theme,
   }
   internWidthTokens()
+  sequence = sequenceFor(visibleWords)
 
   const { drawWordPlain, drawWordRedactRect, wordUnder, beginFrame } = createRenderer(renderState)
 
-  /** Calculate content bounds for given words */
-  function getContentBounds(words: Word[]): { maxRow: number; maxX: number } {
-    let maxRow = 0
-    let maxX = 0
-    for (const w of words) {
-      const span = wordRowSpan(w)
-      const endRow = w.targetY + span - 1
-      if (endRow > maxRow) maxRow = endRow
-      const endX = w.targetX + Math.max(1, w.pixelWidth)
-      if (endX > maxX) maxX = endX
-    }
-    return { maxRow, maxX }
-  }
-
-  /** Check if content fits in available space */
-  function contentFits(words: Word[]): boolean {
+  function contentFits(): boolean {
     const availableHeight = window.innerHeight - bottomReserve - 32
     const availableWidth = Math.min(metrics.maxCols, window.innerWidth - 32)
-    const { maxRow, maxX } = getContentBounds(words)
-    const contentHeight = (maxRow + 1) * metrics.lineH + 32
+    let maxX = 0
+    for (let l = 0; l < layout!.lineCount; l++) maxX = Math.max(maxX, lineEndX(l))
+    const contentHeight = (layout!.maxRow + 1) * metrics.lineH + 32
     return contentHeight <= availableHeight && maxX <= availableWidth
   }
 
   function pinFocusedSentence() {
     const sentence = hoveredSentenceGlobal()
     const word = sentence === null ? undefined : model.wordsBySentence[sentence]?.[0]
-    wrapPin = word ? { word, x: word.targetX } : null
+    const index = word && laidOut() ? indexInFlow(word) : -1
+    if (index < 0) {
+      wrapPin = null
+      return
+    }
+    ensureWords(index, index + 1)
+    wrapPin = { word: word!, x: word!.targetX }
   }
 
   function indexOfWord(word: Word): number {
@@ -653,7 +759,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       fontSize = testSize
       layoutCurrentBeat(false)
 
-      if (contentFits(visibleWords)) {
+      if (contentFits()) {
         bestSize = testSize
         minSize = testSize + 1
       } else {
@@ -689,16 +795,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const { anchorScreenY, anchorSentence, oldLineH, oldFontSize, oldAnimPanY, oldAnimPadY } = anchor ??
       { anchorScreenY: null, anchorSentence: null, oldLineH: metrics.lineH, oldFontSize: laidOutFontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
 
-    unfolded = null
+    keptPin = null
     measureFont()
-    
-    measureWords()
-    const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows, pin: layoutPin(), gapRows: thread ? THREAD_GAP_ROWS : 0 })
-    lastLayoutMaxRow = maxRow
-    
-    // Eagerly update sentence metrics
-    updateSentenceMetrics()
-    
+    measureLayout()
+    lastLayoutMaxRow = layout!.maxRow
+
     // Update vertical padding using cached maxRow (no re-scan)
     updateVerticalPadding()
 
@@ -736,6 +837,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (debug) {
       const words = visibleWords
       if (words.length > 200) {
+        ensureWords(0, Math.min(words.length, 800))
         let minY = Infinity
         let maxY = -Infinity
         for (let i = 0; i < Math.min(words.length, 800); i++) {
@@ -770,18 +872,26 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     animPadY = metrics.padY
     animPadX = metrics.padX
     animPanY = panY
-    for (const w of visibleWords) {
+    snapWordsToTargets()
+  }
+
+  function snapRange(from: number, to: number, focus: boolean) {
+    const words = visibleWords
+    for (let i = from; i < to; i++) {
+      const w = words[i]
       w.animX = w.targetX
       w.animY = w.targetY
+      if (focus) w.focusDy = sentenceYOffset(w.sentenceIndex)
     }
   }
 
-  // Like snapToTargets(), but preserves camera animation (pad/pan).
   function snapWordsToTargets() {
-    for (const w of visibleWords) {
-      w.animX = w.targetX
-      w.animY = w.targetY
-    }
+    const { start, end } = hotRange()
+    snapRange(start, end, false)
+    const prevEnd = Math.min(prevAnimEnd, visibleWords.length)
+    if (!laidOut() || prevAnimStart >= prevEnd) return
+    ensureWords(prevAnimStart, prevEnd)
+    snapRange(prevAnimStart, prevEnd, false)
   }
 
   function commit(update: EngineStateUpdate, opts: { snap?: boolean; useAnchor?: boolean } = {}) {
@@ -900,9 +1010,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     let active = false
 
     const words = visibleWords
-    // Find visible range with large margin for animation
-    const marginPx = HOT_RANGE_MARGIN_ROWS * metrics.lineH
-    const { start, end } = findVisibleRange(words, renderState, marginPx)
+    const { start, end } = hotRange()
 
     // Animate words in hot range
     for (let i = start; i < end; i++) {
@@ -1043,20 +1151,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     const sectionScale = sectionScaleOf(words)
 
-    if (lineWord.length < rows + 1) {
-      lineWord = new Int32Array(rows + 1)
-      lineRow = new Int32Array(rows + 1)
-      lineCut = new Uint8Array(rows + 1)
-    }
-    let lines = 0
-    for (let i = 0; i < words.length; i++) {
+    const { lineStart: lineWord, lineRow, lineCount: lines } = layout!
+    if (lineCut.length < lines + 1) lineCut = new Uint8Array(lines + 1)
+    for (let l = 0; l < lines; l++) {
+      const i = lineWord[l]
       const w = words[i]
-      if (i > 0 && words[i - 1].targetY === w.targetY) continue
       const paragraphStart = i === 0 || words[i - 1].paragraphIndex !== w.paragraphIndex
-      lineWord[lines] = i
-      lineRow[lines] = w.targetY
-      lineCut[lines] = !paragraphStart ? 0 : sectionScale > 0 && w.baseScale === sectionScale ? 2 : 1
-      lines++
+      lineCut[l] = !paragraphStart ? 0 : sectionScale > 0 && w.baseScale === sectionScale ? 2 : 1
     }
 
     const maxColumns = Math.ceil(rows / budget) * 2 + lines
@@ -1270,6 +1371,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function drawColumnBlocks(k: number, focused: number | null, alpha: number) {
     const words = visibleWords
+    const { lineStart: lineWord, lineRow } = layout!
     const lineH = metrics.lineH
     const x = animPadX
     const originY = animPadY + animPanY
@@ -1294,16 +1396,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.globalAlpha = 1
   }
 
-  function firstWordAtRow(lo: number, hi: number, row: number) {
-    const words = visibleWords
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1
-      if (words[mid].targetY < row) lo = mid + 1
-      else hi = mid
-    }
-    return lo
-  }
-
   function drawColumns(focused: number | null) {
     const words = visibleWords
     const halfW = window.innerWidth / 2
@@ -1317,15 +1409,17 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const dx = columnDx(k)
       if (animPadX + dx > viewRight || animPadX + dx + metrics.maxCols < viewLeft) continue
       const dy = columnDy(k)
-      const from = firstWordAtRow(colStartWord[k], colStartWord[k + 1], Math.floor((top - dy) / lineH) - 30)
-      const to = firstWordAtRow(from, colStartWord[k + 1], Math.ceil((bottom - dy) / lineH) + 1)
-      if (from >= to) continue
+      const fromLine = firstLineAtRow(colStartLine[k], colStartLine[k + 1], Math.floor((top - dy) / lineH) - 30)
+      const toLine = firstLineAtRow(fromLine, colStartLine[k + 1], Math.ceil((bottom - dy) / lineH) + 1)
+      if (fromLine >= toLine) continue
+      const from = layout!.lineStart[fromLine]
+      const to = layout!.lineStart[toLine]
       const landed = columnFold(k)
       const flight = 1 - 2.8 * landed * (1 - landed)
       ctx.save()
       ctx.translate(dx, dy)
       if (blocks > 0) drawColumnBlocks(k, focused, flight * blocks * enter)
-      if (blocks < 1) drawLineBars(words, from, to, focused, flight * (1 - blocks) * enter, true)
+      if (blocks < 1) drawSettledBars(fromLine, toLine, focused, flight * (1 - blocks) * enter)
       drawSearchHits(words, from, to, 0, true)
       drawMarks(words, from, to, true)
       ctx.restore()
@@ -1515,11 +1609,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const minSize = 3 / animZoom
     const originY = animPadY + animPanY
     const markAlpha = 0.28 + 0.6 * (1 - textAlpha)
+    const { blockStart } = sequence.flow
     for (let pass = 0; pass < 2; pass++) {
       if (pass === 1 && textAlpha <= 0) break
       ctx.fillStyle = pass === 0 ? theme.link : theme.text
       ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * enter
       let at = start
+      let placedEnd = -1
       for (let h = firstHit; h < hits.length && hits[h] <= lastToken; h++) {
         if (thread) {
           while (words[at].tokenIndex < hits[h]) at++
@@ -1529,6 +1625,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         }
         const w = words[at]
         if (hiddenByIsolate(w) || w.sentenceIndex === omitSentence) continue
+        if (settled && at >= placedEnd) {
+          const b = blockOfWord(sequence.flow, at)
+          ensureBlock(b)
+          placedEnd = blockStart[b + 1]
+        }
         if (enter < 1) ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * (w.sentenceIndex === enterAnchor ? 1 : enter)
         if (pass === 1) {
           drawWordPlain(w)
@@ -1564,6 +1665,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (!w || w.tokenIndex < firstToken) continue
       if (w.tokenIndex > lastToken) break
       if ((thread && localOf(w.sentenceIndex) < 0) || hiddenByIsolate(w) || w.sentenceIndex === omitSentence) continue
+      if (settled) {
+        const index = indexInFlow(w)
+        ensureWords(index, index + 1)
+      }
       ctx.globalAlpha = w.sentenceIndex === enterAnchor ? 1 : enter
       ctx.fillRect(x, originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2, width, height)
     }
@@ -1606,52 +1711,23 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const target = next ? next[focused === null ? 0 : threadIndexFrom(focused, next)] : focused
     const anchor = target !== null && target === focused && fold === 0 ? target : -1
     if (running) captureFade(anchor)
-    const kept = unfolded
-    if (kept) {
-      for (let i = 0; i < kept.words.length; i++) {
-        kept.words[i].targetX = kept.x[i]
-        kept.words[i].targetY = kept.y[i]
-      }
-    }
-    const full = kept ?? (thread ? null : { maxRow: lastLayoutMaxRow, minRows: sentenceMinRow, maxRows: sentenceMaxRow })
+    const full = keptPin ?? (thread ? null : { pin: wrapPin })
     thread = next
     if (next && focused !== null && target !== focused) onJump?.(focused)
     threadWords = []
     if (next) for (let i = 0; i < next.length; i++) for (const w of model.wordsBySentence[next[i]] ?? []) threadWords.push(w)
     applyScope(scope)
     hoveredSentence = target === null ? null : clampIndex(localOf(target), sentenceCountInScope)
-    wrapPin = null
+    wrapPin = next ? null : full?.pin ?? null
     zoom = 1
-    if (next) {
-      let save: typeof unfolded = null
-      if (full) {
-        save = { words: threadWords, x: new Float64Array(threadWords.length), y: new Int32Array(threadWords.length), maxRow: full.maxRow, minRows: full.minRows, maxRows: full.maxRows }
-        for (let i = 0; i < threadWords.length; i++) {
-          save.x[i] = threadWords[i].targetX
-          save.y[i] = threadWords[i].targetY
-        }
-      }
-      sentenceMinRow = new Int32Array(0)
-      sentenceMaxRow = new Int32Array(0)
-      layoutCurrentBeat(true, false)
-      unfolded = save
-    } else if (full) {
-      unfolded = null
-      lastLayoutMaxRow = full.maxRow
-      sentenceMinRow = full.minRows
-      sentenceMaxRow = full.maxRows
-      updateVerticalPadding()
-      updatePanForSentence()
-      buildColumns()
-      reportZoom()
-    } else {
-      layoutCurrentBeat(true, false)
-    }
+    layoutCurrentBeat(true, false)
+    wrapPin = null
+    if (next) keptPin = full
     animPadY = metrics.padY
     animPanY = panY
     const shift = (oldOrigin - animPadY - animPanY) / metrics.lineH
     const words = visibleWords
-    const { start, end } = findVisibleRange(words, renderState, HOT_RANGE_MARGIN_ROWS * metrics.lineH)
+    const { start, end } = hotRange()
     for (let i = start; i < end; i++) {
       const w = words[i]
       if (w.sentenceIndex === anchor) {
@@ -1705,6 +1781,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         from = Math.max(lo, Math.min(from, hi - 1))
         to = from + 1
       }
+      ensureWords(from, to)
       for (let i = from; i < to; i++) {
         const w = words[i]
         const dy = row < w.targetY ? w.targetY - row : Math.max(0, row - w.targetY - wordRowSpan(w))
@@ -1717,7 +1794,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       }
       return best ? localOf(best.sentenceIndex) : null
     }
-    const { start, end } = findVisibleRange(words, renderState, 0)
+    const { start, end } = visibleRange(0)
     const focusedOnly = isolateAmount > 0.5 && fontSize * animZoom >= ZOOM_TEXT_FULL_PX ? focusedParagraph() : -1
     for (let i = start; i < end; i++) {
       const w = words[i]
@@ -1732,6 +1809,38 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       }
     }
     return best ? localOf(best.sentenceIndex) : null
+  }
+
+  function drawSettledBars(fromLine: number, toLine: number, focused: number | null, alpha: number) {
+    const words = visibleWords
+    const { lineStart, lineRow, lineLeft, lineRight } = layout!
+    const lineH = metrics.lineH
+    const thin = Math.min(lineH * 0.85, Math.max(lineH * 0.3, 0.8 / animZoom))
+    const dimmed = focused !== null && focusStyle !== 'none' ? 0.3 : 0.55
+    const focus = focused === null ? { start: 0, end: 0 } : sentenceSpan(focused)
+    ctx.fillStyle = theme.text
+    for (let l = fromLine; l < toLine; l++) {
+      const a = lineStart[l]
+      const b = lineStart[l + 1]
+      if ((a < focus.end && b > focus.start) || (b - 1 > a && words[b - 1].imageUrl)) {
+        ensureWords(a, b)
+        drawLineBars(words, a, b, focused, alpha, true)
+        continue
+      }
+      const first = words[a]
+      const y = animPadY + animPanY + lineRow[l] * lineH
+      if (first.imageUrl) {
+        ctx.globalAlpha = alpha * dimmed
+        ctx.fillRect(animPadX + lineLeft[l], y, first.imageW, first.imageH)
+        continue
+      }
+      const heading = first.baseScale > SCALE_EPS
+      const height = heading ? Math.min(lineH * 0.85, thin * 1.8) : thin
+      ctx.globalAlpha = alpha * (heading ? Math.min(1, dimmed * 1.8) : dimmed)
+      ctx.fillRect(animPadX + lineLeft[l], y + (lineH - height) / 2, Math.max(1, lineRight[l] - lineLeft[l]), height)
+    }
+    ctx.globalAlpha = 1
+    ctx.fillStyle = theme.text
   }
 
   function drawLineBars(words: Word[], start: number, end: number, focused: number | null, alpha: number, settled = false) {
@@ -1825,9 +1934,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     let active = false
 
     const words = visibleWords
-    // Find visible range with margin for focus animation
-    const marginPx = HOT_RANGE_MARGIN_ROWS * metrics.lineH
-    const { start, end } = findVisibleRange(words, renderState, marginPx)
+    const { start, end } = hotRange()
     for (let i = start; i < end; i++) {
       const w = words[i]
       const targetDy = sentenceYOffset(w.sentenceIndex)
@@ -2044,7 +2151,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const hoveredGlobal = hoveredSentenceGlobal()
 
     const words = visibleWords
-    const { start, end } = findVisibleRange(words, renderState, metrics.lineH * 2)
     const textPx = fontSize * animZoom
     const textAlpha = Math.max(0, Math.min(1, (textPx - ZOOM_TEXT_MIN_PX) / (ZOOM_TEXT_FULL_PX - ZOOM_TEXT_MIN_PX)))
 
@@ -2060,6 +2166,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       drawColumnLabels()
       drawPreview(1 - textAlpha)
     } else {
+      const { start, end } = visibleRange(metrics.lineH * 2)
       if (textAlpha < 1) drawLineBars(words, start, end, hoveredGlobal, (1 - textAlpha) * enter)
 
       if (textAlpha > 0) {
@@ -2119,11 +2226,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     animPadY = metrics.padY
     animPadX = metrics.padX
     animPanY = panY
-    for (const w of visibleWords) {
-      w.animX = w.targetX
-      w.animY = w.targetY
-      w.focusDy = sentenceYOffset(w.sentenceIndex)
-    }
+    const hot = hotRange()
+    snapRange(hot.start, hot.end, true)
 
     settleFocusFade()
     running = true
@@ -2188,11 +2292,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       animPadY = metrics.padY
       animPadX = metrics.padX
       animPanY = panY
-      for (const w of visibleWords) {
-        w.animX = w.targetX
-        w.animY = w.targetY
-        w.focusDy = sentenceYOffset(w.sentenceIndex)
-      }
+      const hot = hotRange()
+      snapRange(hot.start, hot.end, true)
     }
     notifyStateChange()
     invalidate()
@@ -2256,6 +2357,18 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     commit,
     destroy,
     batch,
+    getParagraphRows,
+    inspect: () => ({
+      words: visibleWords,
+      blockStart: sequence.flow.blockStart,
+      blockCount: sequence.flow.blockCount,
+      placed: Int32Array.from(sequence.placed.keys()).filter(b => laidOut() && sequence.placed[b] === epoch),
+      placements,
+      params: laidOut() ? params : null,
+      maxRow: laidOut() ? layout!.maxRow : -1,
+      forget: () => { epoch++ },
+      placeAll: () => { if (laidOut()) for (let b = 0; b < sequence.flow.blockCount; b++) ensureBlock(b) },
+    }),
     getPerfMetrics: () => ({
       updateWordColsMs: getPerfAvg('updateWordColsMs'),
       applyScopeMs: getPerfAvg('applyScopeMs'),

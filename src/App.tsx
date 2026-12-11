@@ -191,12 +191,8 @@ export function App({ engine }: AppProps) {
       const words = document$.value.words
       const word = words.find((w) => w.sentenceIndex === gSent)
       if (word) paraId = word.paragraphIndex
-      const matches = words.filter((w) => w.paragraphIndex === paraId)
-      if (matches.length > 0) {
-        const minRow = Math.min(...matches.map((w) => w.targetY))
-        const maxRow = Math.max(...matches.map((w) => w.targetY))
-        paraRange = `${minRow}-${maxRow}`
-      }
+      const rows = engineRef.current?.getParagraphRows(paraId)
+      if (rows) paraRange = `${rows.minRow}-${rows.maxRow}`
     }
 
     return {
