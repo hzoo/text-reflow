@@ -89,7 +89,7 @@ function isAbbreviation(raw: string): boolean {
   const normalized = raw.replace(/[^a-zA-Z.]/g, '')
   const trimmed = normalized.replace(/\.+$/g, '')
   if (!trimmed) return false
-  if (trimmed.length <= 2) return true
+  if (trimmed.length === 1) return true
   if (ABBREVIATIONS.has(trimmed.toLowerCase())) return true
   if (/^(?:[a-zA-Z]\.){2,}$/.test(normalized)) return true
   return false

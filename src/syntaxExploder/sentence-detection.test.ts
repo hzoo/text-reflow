@@ -24,6 +24,12 @@ describe('sentence boundary edge cases', () => {
     expect(parseText('(That was odd.) Next thing.').sentenceCount).toBe(2)
   })
 
+  test('a short everyday word before a full stop ends the sentence', () => {
+    expect(parseText('Rain fell on it. Wind blew.').sentenceCount).toBe(2)
+    expect(parseText('That is what we do. Nothing more to it. Come with us. Fine.').sentenceCount).toBe(4)
+    expect(parseText('J. R. Tolkien wrote it. Lt. Smith read it.').sentenceCount).toBe(2)
+  })
+
   test('no terminator → single sentence', () => {
     expect(parseText('words without punctuation ending').sentenceCount).toBe(1)
   })

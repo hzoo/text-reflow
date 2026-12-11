@@ -1,6 +1,7 @@
 export const ABBREVIATIONS = new Set([
   'mr', 'mrs', 'ms', 'dr', 'prof', 'sr', 'jr', 'st', 'no', 'fig', 'figs', 'dept', 'inc', 'ltd', 'co',
   'e.g', 'i.e', 'etc', 'vs', 'al', 'ed', 'rev', 'eq', 'eqs', 'sec', 'secs',
+  'lt', 'mt', 'ft', 'pp', 'cf', 'ca', 'vol', 'gen', 'col', 'sgt', 'capt', 'gov', 'sen', 'rep', 'hon',
   'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
 ])
 
