@@ -535,3 +535,80 @@ test('a text that already fits one screen as bars stays a single column', () => 
     expect(right - left).toBeLessThan(730)
   })
 })
+
+test('in the map, stepping a column lands at the same height one column over, and scrolling moves on by distance', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, screenBars }) => {
+    focusSentence(300)
+    flushFrame()
+    expect(engine.stepColumn(1)).toBe(false)
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    const tick = () => {
+      screenBars.length = 0
+      engine.setFocusStyle('gray')
+      for (let i = 0; i < 300; i++) flushFrame()
+      engine.setFocusStyle('highlight')
+      flushFrame()
+      const focus = screenBars.filter(bar => bar.alpha === 1 && bar.width < 4)
+      return focus[focus.length - 1]
+    }
+    const before = tick()
+    const start = engine.getGlobalSentence()!
+    expect(engine.stepColumn(1)).toBe(true)
+    const after = tick()
+    expect(engine.getGlobalSentence()!).toBeGreaterThan(start + 20)
+    expect(after.x - before.x).toBeGreaterThan(20)
+    expect(Math.abs(after.y - before.y)).toBeLessThan(12)
+
+    const here = engine.getGlobalSentence()!
+    engine.scrollMap(40)
+    expect(engine.getGlobalSentence()!).toBeGreaterThan(here)
+    engine.scrollMap(-80)
+    expect(engine.getGlobalSentence()!).toBeLessThan(here)
+  })
+})
+
+test('a very large text draws its map as paragraph blocks, far fewer marks than lines', () => {
+  withCanvas(chapters(240, 40), ({ engine, flushFrame, bars }) => {
+    flushFrame()
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    bars.length = 0
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    const paragraphs = 240 * 41
+    expect(bars.length).toBeGreaterThan(paragraphs * 0.9)
+    expect(bars.length).toBeLessThan(paragraphs * 1.3)
+  })
+})
+
+test('switching to one paragraph keeps its words where they were on screen and lets them glide', () => {
+  const source = ['Rain', 'Wind', 'Snow', 'Fog', 'Hail', 'Sun', 'Frost', 'Mist'].map(name =>
+    `${name} came over the hill. ${name} stayed a while longer. ${name} left before morning came.`).join('\n\n')
+  withCanvas(source, ({ engine, flushFrame, focusSentence, drawnText }) => {
+    focusSentence(13)
+    for (let i = 0; i < 200; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const before = drawnText.find(entry => entry.text.startsWith('Hail'))!
+
+    drawnText.length = 0
+    engine.commit({ scope: { mode: 'paragraph', paragraphIndex: 4, sentenceOffset: 12, sentenceCount: 3 } }, { snap: false })
+    engine.setSentence(1)
+    flushFrame()
+    const first = drawnText.find(entry => entry.text.startsWith('Hail'))!
+    expect(drawnText.some(entry => entry.text.startsWith('Fog'))).toBe(false)
+    expect(Math.abs(first.y - before.y)).toBeLessThan(5)
+    expect(Math.abs(first.x - before.x)).toBeLessThan(5)
+
+    for (let i = 0; i < 300; i++) flushFrame()
+    drawnText.length = 0
+    engine.commit({ scope: { mode: 'full', paragraphBreakRows: 1 } }, { snap: false })
+    engine.setSentence(13)
+    flushFrame()
+    const back = drawnText.find(entry => entry.text.startsWith('Hail'))!
+    expect(Math.abs(back.y - before.y)).toBeLessThan(5)
+    expect(drawnText.some(entry => entry.text.startsWith('Fog'))).toBe(true)
+  })
+})

@@ -245,7 +245,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const ZOOM_TEXT_MIN_PX = 5
   const ZOOM_TEXT_FULL_PX = 7
   const ZOOM_MIN_LINE_PX = 1.5
-  const ZOOM_MIN_MAP_LINE_PX = 0.75
+  const ZOOM_MIN_MAP_LINE_PX = 0.3
+  const MAP_BLOCK_LINE_PX = 1.1
   let moveSpeed = 1
   let panSpeed = 1
   let focusSpeed = 1
@@ -273,6 +274,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let foldCentre = 0
   let colMeanRows = 0
   let colStartLine = new Int32Array(0)
+  let hoverCol = -1
+  let mapScroll = 0
 
   function applyDPR() {
     // Cap DPR at 2 for mobile perf (3x is 2.25x more pixels than 2x)
@@ -810,9 +813,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       invalidate()
     }
 
+    const glideFrom = running && update.scope && !modelChanged && update.scope.mode !== scope.mode && opts.snap === false
+      ? { words: visibleWords, padX: animPadX, padY: animPadY, panY: animPanY, lineH: metrics.lineH }
+      : null
+
     if (update.scope && (modelChanged || !sameScope(scope, update.scope))) {
       prevAnimStart = prevAnimEnd = prevFocusStart = prevFocusEnd = 0
+      const focusedGlobal = hoveredSentenceGlobal()
       applyScope(update.scope)
+      if (glideFrom && focusedGlobal !== null) hoveredSentence = clampIndex(focusedGlobal - sentenceOffset, sentenceCountInScope)
       needsLayout = true
       scopeChanged = true
       if (modelChanged) shouldAnchor = false
@@ -831,7 +840,22 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (running) layoutForSettings(useAnchor)
     else layoutCurrentBeat(true, useAnchor)
     // New model: always snap. Scope changes: snap words but preserve camera animation.
-    if (modelChanged || opts.snap) snapToTargets()
+    if (glideFrom && visibleWords.length > 0 && glideFrom.words.length > 0) {
+      const kept = glideFrom.words.length <= visibleWords.length ? glideFrom.words : visibleWords
+      const rowShift = (glideFrom.padY + glideFrom.panY - metrics.padY - panY) / metrics.lineH
+      const rowScale = glideFrom.lineH / metrics.lineH
+      for (let i = 0; i < kept.length; i++) {
+        const w = kept[i]
+        w.animY = rowShift + w.animY * rowScale
+        w.animX += glideFrom.padX - metrics.padX
+      }
+      animPadX = metrics.padX
+      animPadY = metrics.padY
+      animPanY = panY
+      prevAnimStart = kept[0].tokenIndex - visibleWords[0].tokenIndex
+      prevAnimEnd = prevAnimStart + kept.length
+      reflowDip = 1
+    } else if (modelChanged || opts.snap) snapToTargets()
     else if (scopeChanged) snapWordsToTargets()
     notifyStateChange()
     invalidate()
@@ -1008,6 +1032,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (count < 2) return
     colStartWord[count] = words.length
     colStartRow[count] = rows
+    colStartLine[count] = lines
     colMaxRows = 0
     colMeanRows = rows / count
     colLabels.length = count
@@ -1074,6 +1099,81 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return -(columnFold(k) * (colStartRow[k] - anchorRow) + foldCentre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow))) * metrics.lineH
   }
 
+  function columnAt(x: number) {
+    let k = 0
+    let nearest = Infinity
+    for (let c = 0; c < colCount; c++) {
+      const left = columnDx(c)
+      const distance = x < left ? left - x : Math.max(0, x - left - metrics.maxCols)
+      if (distance < nearest) {
+        nearest = distance
+        k = c
+      }
+    }
+    return k
+  }
+
+  function inMap() {
+    return colCount >= 2 && zoom < ZOOM_TEXT_MIN_PX / fontSize
+  }
+
+  function focusAtRow(row: number, lo: number, hi: number, direction: number) {
+    const words = visibleWords
+    const index = Math.max(lo, Math.min(hi - 1, firstWordAtRow(lo, hi, row)))
+    let sentence = words[index].sentenceIndex - sentenceOffset
+    if (sentence === hoveredSentence && direction !== 0) sentence = clampIndex(sentence + direction, sentenceCountInScope) ?? sentence
+    if (sentence !== hoveredSentence) setSentence(sentence)
+  }
+
+  function stepColumn(direction: -1 | 1) {
+    const sentence = hoveredSentenceGlobal()
+    if (!inMap() || sentence === null) return false
+    const from = focusColumn()
+    const to = Math.max(0, Math.min(colCount - 1, from + direction))
+    if (to === from) return true
+    const row = colStartRow[to] + getSentenceRowBounds(sentence).minRow - colStartRow[from]
+    focusAtRow(Math.min(row, colStartRow[to + 1] - 1), colStartWord[to], colStartWord[to + 1], 0)
+    return true
+  }
+
+  function scrollMap(deltaPx: number) {
+    const sentence = hoveredSentenceGlobal()
+    if (!inMap() || sentence === null) return false
+    mapScroll += deltaPx / (metrics.lineH * zoom)
+    const rows = Math.trunc(mapScroll)
+    if (rows === 0) return true
+    mapScroll -= rows
+    const bounds = getSentenceRowBounds(sentence)
+    focusAtRow((rows > 0 ? bounds.maxRow : bounds.minRow) + rows, 0, visibleWords.length, Math.sign(rows))
+    return true
+  }
+
+  function drawColumnBlocks(k: number, focused: number | null, alpha: number) {
+    const words = visibleWords
+    const lineH = metrics.lineH
+    const x = animPadX
+    const originY = animPadY + animPanY
+    const minHeight = 1 / animZoom
+    const dimmed = focused !== null && focusStyle !== 'none' ? 0.3 : 0.55
+    const end = colStartLine[k + 1]
+    let line = colStartLine[k]
+    while (line < end) {
+      let next = line + 1
+      while (next < end && lineCut[next] === 0) next++
+      const heading = words[lineWord[line]].baseScale > SCALE_EPS
+      const height = Math.max(minHeight, (lineRow[next - 1] - lineRow[line] + 1) * lineH - (heading ? 0 : lineH * 0.6))
+      ctx.globalAlpha = alpha * (heading ? Math.min(1, dimmed * 2.4) : dimmed * 0.8)
+      ctx.fillRect(x, originY + lineRow[line] * lineH, heading ? metrics.maxCols * 0.45 : metrics.maxCols, height)
+      line = next
+    }
+    if (focused !== null && focusColumn() === k) {
+      const bounds = getSentenceRowBounds(focused)
+      ctx.globalAlpha = alpha
+      ctx.fillRect(x, originY + bounds.minRow * lineH, metrics.maxCols, Math.max(2 / animZoom, (bounds.maxRow - bounds.minRow + 1) * lineH))
+    }
+    ctx.globalAlpha = 1
+  }
+
   function firstWordAtRow(lo: number, hi: number, row: number) {
     const words = visibleWords
     while (lo < hi) {
@@ -1092,6 +1192,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const top = renderState.viewTop - animPadY - animPanY
     const bottom = renderState.viewBottom - animPadY - animPanY
     const lineH = metrics.lineH
+    const blocks = Math.max(0, Math.min(1, (MAP_BLOCK_LINE_PX - lineH * animZoom) / 0.2))
     for (let k = 0; k < colCount; k++) {
       const dx = columnDx(k)
       if (animPadX + dx > viewRight || animPadX + dx + metrics.maxCols < viewLeft) continue
@@ -1100,9 +1201,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const to = firstWordAtRow(from, colStartWord[k + 1], Math.ceil((bottom - dy) / lineH) + 1)
       if (from >= to) continue
       const landed = columnFold(k)
+      const flight = 1 - 2.8 * landed * (1 - landed)
       ctx.save()
       ctx.translate(dx, dy)
-      drawLineBars(words, from, to, focused, 1 - 2.8 * landed * (1 - landed), true)
+      if (blocks > 0) drawColumnBlocks(k, focused, flight * blocks)
+      if (blocks < 1) drawLineBars(words, from, to, focused, flight * (1 - blocks), true)
       drawSearchHits(words, from, to, 0, true)
       ctx.restore()
     }
@@ -1122,11 +1225,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (foldCentre <= 0) return
     const halfW = window.innerWidth / 2
     const width = metrics.maxCols * animZoom
-    if (width < 36) return
     const chars = Math.floor(width / 5.6)
     ctx.font = `11px ${fontFamily}`
     ctx.globalAlpha = 0.7 * foldCentre * foldCentre
-    for (let k = 0; k < colCount; k++) {
+    for (let k = 0; width >= 36 && k < colCount; k++) {
       const label = colLabels[k]
       if (!label) continue
       const x = halfW + (animPadX + columnDx(k) - halfW) * animZoom
@@ -1134,8 +1236,24 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const y = pivotY() + (animPadY + animPanY + colStartRow[k] * metrics.lineH + columnDy(k) - pivotY()) * animZoom
       ctx.fillText(label.length > chars ? label.slice(0, Math.max(1, chars - 1)) + '…' : label, x, y - 16)
     }
+    drawFloatingLabel(focusColumn())
+    if (hoverCol !== focusColumn()) drawFloatingLabel(hoverCol)
     ctx.globalAlpha = 1
     ctx.font = fontString
+  }
+
+  function drawFloatingLabel(k: number) {
+    const label = k >= 0 && k < colCount ? colLabels[k] : ''
+    if (!label) return
+    const halfW = window.innerWidth / 2
+    const width = ctx.measureText(label).width + 12
+    const columnX = halfW + (animPadX + columnDx(k) - halfW) * animZoom
+    const x = Math.max(8, Math.min(window.innerWidth - width - 8, columnX - 6))
+    const y = Math.max(8, pivotY() + (animPadY + animPanY + colStartRow[k] * metrics.lineH + columnDy(k) - pivotY()) * animZoom - 29)
+    ctx.globalAlpha = foldCentre
+    ctx.clearRect(x, y, width, 18)
+    ctx.fillStyle = theme.text
+    ctx.fillText(label, x + 6, y + 13)
   }
 
   function pivotY() {
@@ -1225,16 +1343,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     let best: Word | null = null
     let bestDistance = Infinity
     if (fold > 0) {
-      let k = 0
-      let nearest = Infinity
-      for (let c = 0; c < colCount; c++) {
-        const left = columnDx(c)
-        const distance = x < left ? left - x : Math.max(0, x - left - metrics.maxCols)
-        if (distance < nearest) {
-          nearest = distance
-          k = c
-        }
-      }
+      const k = columnAt(x)
       const localX = x - columnDx(k)
       const row = (y - columnDy(k)) / metrics.lineH
       const lo = colStartWord[k]
@@ -1464,7 +1573,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   const onPointerMove = (e: MouseEvent) => {
-    canvas.style.cursor = linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
+    canvas.style.cursor = fold > 0 || linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
+    const over = fold > 0 ? columnAt(window.innerWidth / 2 + (e.offsetX - window.innerWidth / 2) / animZoom - animPadX) : -1
+    if (over === hoverCol) return
+    hoverCol = over
+    invalidate()
   }
 
   const onResize = () => {
@@ -1680,6 +1793,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     setZoom,
     toggleOverview: () => setZoom(zoom < 1 ? 1 : 0),
     setSearch,
+    inMap,
+    stepColumn,
+    scrollMap,
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },
     commit,

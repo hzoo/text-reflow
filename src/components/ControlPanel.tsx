@@ -403,6 +403,8 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
     rows: [
       ['Pinch  Z', 'Zoom out to the whole text'],
       ['Click', 'When zoomed out, jump there'],
+      ['←  →', 'When zoomed out, previous or next column'],
+      ['↑  ↓', 'When zoomed out, previous or next paragraph'],
       ['+  −', 'Larger or smaller text'],
       ['F', 'How the sentence you are reading stands out'],
       ['V', 'Whole text or one paragraph'],

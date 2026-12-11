@@ -68,6 +68,7 @@ export function App({ engine }: AppProps) {
     model: document$.peek(),
     mode: viewMode$.peek(),
   })
+  const lastScope = useRef(initialScope.current)
 
   // Input handling
   useEngineInput({
@@ -126,8 +127,10 @@ export function App({ engine }: AppProps) {
     void markdownMode$.value
     const initial = initialScope.current
     initialScope.current = null
+    const last = lastScope.current
+    lastScope.current = { entry, model, mode }
     if (initial?.entry === entry && initial.model === model && initial.mode === mode) return
-    applyEngineScope(engine, { snap: true })
+    applyEngineScope(engine, { snap: !(last && last.entry === entry && last.model === model && last.mode !== mode) })
   })
 
   useSignalEffect(() => {

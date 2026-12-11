@@ -92,10 +92,18 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       engine.batch(() => {
         if (key === '1') engine.setBeat('reader')
         else if (key === '2') engine.setBeat('ladder')
-        else if (e.key === 'ArrowDown' || key === 'j' || (key === ' ' && !e.shiftKey)) { e.preventDefault(); stepNextSentence() }
-        else if (e.key === 'ArrowUp' || key === 'k' || key === ' ') { e.preventDefault(); stepPrevSentence() }
-        else if (e.key === 'ArrowRight' || key === 'l' || e.key === 'PageDown') deps.jumpParagraph(engine, 1)
-        else if (e.key === 'ArrowLeft' || key === 'h' || e.key === 'PageUp') deps.jumpParagraph(engine, -1)
+        else if (e.key === 'ArrowDown' || key === 'j' || (key === ' ' && !e.shiftKey)) {
+          e.preventDefault()
+          if (engine.inMap()) deps.jumpParagraph(engine, 1)
+          else stepNextSentence()
+        }
+        else if (e.key === 'ArrowUp' || key === 'k' || key === ' ') {
+          e.preventDefault()
+          if (engine.inMap()) deps.jumpParagraph(engine, -1)
+          else stepPrevSentence()
+        }
+        else if (e.key === 'ArrowRight' || key === 'l' || e.key === 'PageDown') { if (!engine.stepColumn(1)) deps.jumpParagraph(engine, 1) }
+        else if (e.key === 'ArrowLeft' || key === 'h' || e.key === 'PageUp') { if (!engine.stepColumn(-1)) deps.jumpParagraph(engine, -1) }
         else if (key === ']') deps.jumpHeading(engine, 1)
         else if (key === '[') deps.jumpHeading(engine, -1)
         else if (e.key === 'Backspace') deps.jumpBack(engine)
@@ -124,6 +132,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
 
     // --- Wheel ---
     const wheelAccum = { value: 0 }
+    let sidewaysAccum = 0
     const handleWheel = (e: WheelEvent) => {
       if (e.ctrlKey) {
         e.preventDefault()
@@ -133,6 +142,20 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       }
       const target = e.target as Element | null
       if (target && target.closest('[data-native-scroll="true"]')) return
+      const engine = engineRef.current
+      if (engine?.inMap()) {
+        e.preventDefault()
+        if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+          sidewaysAccum += e.deltaX
+          if (Math.abs(sidewaysAccum) >= 80) {
+            engine.stepColumn(sidewaysAccum > 0 ? 1 : -1)
+            sidewaysAccum = 0
+          }
+        } else {
+          engine.scrollMap(e.deltaY * 0.5)
+        }
+        return
+      }
       if (Math.abs(e.deltaY) < 1) return
       e.preventDefault()
       stepByDelta(e.deltaY, wheelAccum, 60)

@@ -60,3 +60,7 @@ From a planning pass and a performance audit. Numbers marked measured come from 
 Measured in headless Chrome at 1440×900, pixel ratio 2: 150k words in 40 columns, zooming out p95 3.0ms and max 12.5ms of script per frame, stepping in the map p95 2.5ms. The stage 0 spike drew 13k bars in p95 2.7ms and 70k in 5.2ms with frames holding 16.7ms.
 
 Not built: the line table (bars are still one `fillRect` per line read from Word objects), left/right as previous/next column, zoom-scaled wheel, a hover label for narrow columns, and a re-wrap glide while folded.
+
+**Added later on 2026-12-11.** Columns open outward from the focused one, each travelling straight to its slot and dimming in flight. Cuts fall at a heading only when the column is at least 85% full, otherwise at a paragraph, and continued columns are labelled "… heading". In the map, left/right move a column at the same height, up/down move a paragraph, the wheel moves the position by on-screen distance, and the focused and hovered columns show their full heading. Below 1.1px per line the map draws one block per paragraph and may shrink to 0.3px per line: 400k words in 62 columns measured p95 1.1ms of script per frame zooming out (one 18.7ms frame) and 1.0ms stepping.
+
+Still not built: the line table for bar drawing, search marks in block mode without walking every word, a re-wrap glide while folded, touch pinch.
