@@ -113,10 +113,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let fontString = ''
   const fontCache = new Map<string, string>()
 
-  const WIDTH_TABLE_MAX = 12
+  const WIDTH_REFERENCE_PX = 100
   let widthIds = new Int32Array(0)
-  let widthTokenCount = 0
-  const widthTables = new Map<number, Float64Array>()
+  let unitWidths = new Float64Array(0)
 
   // Performance timing metrics (exposed for HUD)
   // Rolling average over last N samples
@@ -254,7 +253,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const focusFade = new Map<number, number>()
   let wrapPin: { word: Word; x: number } | null = null
   let reflowDip = 0
-  let searchMarks: Uint8Array | null = null
+  let searchHits: Int32Array | null = null
   let searchText: string[] | null = null
   let onJump: ((fromGlobalSentence: number) => void) | null = null
   let onZoom: ((zoomedOut: boolean) => void) | null = null
@@ -361,37 +360,19 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       }
       widthIds[i] = id
     }
-    widthTokenCount = index.size
-    widthTables.clear()
+    unitWidths = new Float64Array(index.size)
   }
 
-  function widthTable(): Float64Array {
-    const table = widthTables.get(fontSize) ?? new Float64Array(widthTokenCount)
-    widthTables.delete(fontSize)
-    widthTables.set(fontSize, table)
-    if (widthTables.size > WIDTH_TABLE_MAX) widthTables.delete(widthTables.keys().next().value!)
-    return table
+  function headingTail(w: Word): boolean {
+    return w.baseScale > 1.03 && w.displayText.endsWith(' ')
   }
 
-  function fontFor(w: Word): string {
-    const px = Math.max(1, Math.round(fontSize * w.baseScale))
-    const key = `${w.fontStyle}|${w.fontWeight}|${px}`
-    let font = fontCache.get(key)
-    if (!font) {
-      const stylePart = w.fontStyle === 'normal' ? '' : w.fontStyle
-      const weightPart = w.fontWeight === 'normal' ? '' : w.fontWeight
-      font = `${stylePart} ${weightPart} ${px}px ${fontFamily}`.replace(/\s+/g, ' ').trim()
-      fontCache.set(key, font)
-    }
-    return font
-  }
-
-  function measureWord(w: Word): number {
-    ctx.font = fontFor(w)
-    const width = w.baseScale > 1.03 && w.displayText.endsWith(' ')
-      ? ctx.measureText(w.displayText.trimEnd()).width + metrics.spaceW
-      : ctx.measureText(w.displayText).width
-    return Number.isFinite(width) && width > 0 ? width : 1
+  function measureUnitWidth(w: Word): number {
+    const stylePart = w.fontStyle === 'normal' ? '' : `${w.fontStyle} `
+    const weightPart = w.fontWeight === 'normal' ? '' : `${w.fontWeight} `
+    ctx.font = `${stylePart}${weightPart}${WIDTH_REFERENCE_PX}px ${fontFamily}`
+    const width = ctx.measureText(headingTail(w) ? w.displayText.trimEnd() : w.displayText).width / WIDTH_REFERENCE_PX
+    return Number.isFinite(width) && width > 0 ? width : 1 / WIDTH_REFERENCE_PX
   }
 
   /** Update vertical padding using cached lastLayoutMaxRow */
@@ -432,7 +413,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function measureWords() {
     const t0 = performance.now()
     const words = visibleWords
-    const table = widthTable()
+    const table = unitWidths
+    const bodyPx = Math.max(1, Math.round(fontSize))
     const blockW = Number.isFinite(metrics.maxCols) ? metrics.maxCols : Math.max(200, window.innerWidth)
     const fallbackW = Math.max(1, Math.min(blockW, 360))
     const fallbackH = Math.max(metrics.lineH, Math.round(fallbackW * 0.6))
@@ -456,9 +438,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         continue
       }
       const id = widthIds[w.tokenIndex]
-      let width = table[id]
-      if (width === 0) width = table[id] = measureWord(w)
-      w.pixelWidth = width
+      let unit = table[id]
+      if (unit === 0) unit = table[id] = measureUnitWidth(w)
+      w.pixelWidth = w.baseScale === 1
+        ? unit * bodyPx
+        : unit * Math.max(1, Math.round(fontSize * w.baseScale)) + (headingTail(w) ? metrics.spaceW : 0)
     }
 
     ctx.font = fontString
@@ -755,7 +739,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       renderState.model = model
       imageCache.clear()
       internWidthTokens()
-      searchMarks = null
+      searchHits = null
       searchText = null
       modelChanged = true
       needsLayout = true
@@ -764,7 +748,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (update.fontFamily !== undefined && update.fontFamily !== fontFamily) {
       fontFamily = update.fontFamily || defaultFontFamily
       renderState.fontFamily = fontFamily
-      widthTables.clear()
+      unitWidths.fill(0)
       needsLayout = true
       shouldAnchor = true
     }
@@ -1285,14 +1269,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function setSearch(query: string): number[] {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     if (terms.length === 0) {
-      searchMarks = null
+      searchHits = null
       invalidate()
       return []
     }
     const words = model.words
     if (!searchText) searchText = words.map(w => w.displayText.toLowerCase())
     const text = searchText
-    const marks = new Uint8Array(words.length)
+    const hits: number[] = []
     const sentences: number[] = []
     const first = terms[0]
     for (let i = 0, last = words.length - terms.length; i <= last; i++) {
@@ -1300,26 +1284,34 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       let k = 1
       while (k < terms.length && text[i + k].includes(terms[k])) k++
       if (k < terms.length) continue
-      for (let j = 0; j < terms.length; j++) marks[i + j] = 1
+      for (let j = 0; j < terms.length; j++) if (hits.length === 0 || hits[hits.length - 1] < i + j) hits.push(i + j)
       const sentence = words[i].sentenceIndex
       if (sentences[sentences.length - 1] !== sentence) sentences.push(sentence)
     }
-    searchMarks = marks
+    searchHits = Int32Array.from(hits)
     invalidate()
     return sentences
   }
 
   function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number, settled = false) {
-    const marks = searchMarks
-    if (!marks) return
+    const hits = searchHits
+    if (!hits || start >= end) return
+    const base = words[0].tokenIndex
+    let lo = 0
+    let hi = hits.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (hits[mid] < base + start) lo = mid + 1
+      else hi = mid
+    }
+    const firstHit = lo
     const lineH = metrics.lineH
     const minSize = 3 / animZoom
     const originY = animPadY + animPanY
     ctx.fillStyle = theme.link
     ctx.globalAlpha = 0.28 + 0.6 * (1 - textAlpha)
-    for (let i = start; i < end; i++) {
-      const w = words[i]
-      if (marks[w.tokenIndex] === 0) continue
+    for (let h = firstHit; h < hits.length && hits[h] < base + end; h++) {
+      const w = words[hits[h] - base]
       const width = Math.max(minSize, w.pixelWidth - (w.spaceAfter ? metrics.spaceW : 0))
       const height = Math.max(minSize, lineH * w.baseScale)
       const y = originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2
@@ -1328,9 +1320,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (textAlpha > 0) {
       ctx.fillStyle = theme.text
       ctx.globalAlpha = textAlpha
-      for (let i = start; i < end; i++) {
-        if (marks[words[i].tokenIndex] !== 0) drawWordPlain(words[i])
-      }
+      for (let h = firstHit; h < hits.length && hits[h] < base + end; h++) drawWordPlain(words[hits[h] - base])
     }
     ctx.globalAlpha = 1
     ctx.fillStyle = theme.text

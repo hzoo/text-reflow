@@ -1,4 +1,5 @@
 import type { Word, DocumentModel } from './types'
+import { createWord } from './word'
 import { parseText } from './parser'
 
 // ─── Internal Helpers ──────────────────────────────────────────────────────
@@ -114,7 +115,7 @@ export function parseBibleText(text: string): DocumentModel {
     // Add verse number as first word (dimmed/small)
     if (verseNum) {
       const id = `w${tokenIndex}`
-      words.push({
+      words.push(createWord({
         id,
         tokenIndex,
         sentenceIndex: verseIdx,
@@ -128,18 +129,10 @@ export function parseBibleText(text: string): DocumentModel {
         linkUrl: null,
         imageUrl: null,
         imageAlt: null,
-        imageW: 0,
-        imageH: 0,
         breakAfter: false,
         breakAfterRows: 0,
         paragraphIndex: 0,
-        targetX: 0,
-        targetY: 0,
-        animX: 0,
-        animY: 0,
-        focusDy: 0,
-        pixelWidth: 0,
-      })
+      }))
       if (!wordsBySentence[verseIdx]) wordsBySentence[verseIdx] = []
       wordsBySentence[verseIdx].push(words[words.length - 1])
       tokenIndex++
@@ -150,7 +143,7 @@ export function parseBibleText(text: string): DocumentModel {
       const id = `w${tokenIndex}`
       const linkUrl = extractUrl(token.raw) ?? null
 
-      words.push({
+      words.push(createWord({
         id,
         tokenIndex,
         sentenceIndex: verseIdx,
@@ -164,18 +157,10 @@ export function parseBibleText(text: string): DocumentModel {
         linkUrl,
         imageUrl: null,
         imageAlt: null,
-        imageW: 0,
-        imageH: 0,
         breakAfter: false,
         breakAfterRows: 0,
         paragraphIndex: 0,
-        targetX: 0,
-        targetY: 0,
-        animX: 0,
-        animY: 0,
-        focusDy: 0,
-        pixelWidth: 0,
-      })
+      }))
 
       if (!wordsBySentence[verseIdx]) wordsBySentence[verseIdx] = []
       wordsBySentence[verseIdx].push(words[words.length - 1])

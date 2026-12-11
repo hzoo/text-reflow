@@ -63,4 +63,6 @@ Not built: the line table (bars are still one `fillRect` per line read from Word
 
 **Added later on 2026-12-11.** Columns open outward from the focused one, each travelling straight to its slot and dimming in flight. Cuts fall at a heading only when the column is at least 85% full, otherwise at a paragraph, and continued columns are labelled "… heading". In the map, left/right move a column at the same height, up/down move a paragraph, the wheel moves the position by on-screen distance, and the focused and hovered columns show their full heading. Below 1.1px per line the map draws one block per paragraph and may shrink to 0.3px per line: 400k words in 62 columns measured p95 1.1ms of script per frame zooming out (one 18.7ms frame) and 1.0ms stepping.
 
-Still not built: the line table for bar drawing, search marks in block mode without walking every word, a re-wrap glide while folded, touch pinch.
+Still not built: the line table for bar drawing, a re-wrap glide while folded, touch pinch. Search marks now draw from a sorted hit list (400k words, searching while fully zoomed out: p95 4.2ms per frame).
+
+A font size change no longer measures text: each distinct word is measured once at 100px and scaled, which Chrome reproduces exactly. What remains is the full re-wrap itself, about 20ms at 150k words and 35ms at 400k, one frame per change.

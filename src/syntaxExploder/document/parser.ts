@@ -1,4 +1,5 @@
 import type { Word, DocumentModel } from './types'
+import { createWord } from './word'
 import { ABBREVIATIONS } from './constants'
 import { parseBibleText, detectBibleVerses } from './bible'
 
@@ -244,7 +245,7 @@ export function parseText(text: string): DocumentModel {
     const id = `w${tokenIndex}`
 
     const linkUrl = extractUrl(raw) ?? null
-    words.push({
+    words.push(createWord({
       id,
       tokenIndex,
       sentenceIndex,
@@ -258,18 +259,10 @@ export function parseText(text: string): DocumentModel {
       linkUrl,
       imageUrl: null,
       imageAlt: null,
-      imageW: 0,
-      imageH: 0,
       breakAfter,
       breakAfterRows,
       paragraphIndex: 0,
-      targetX: 0,
-      targetY: 0,
-      animX: 0,
-      animY: 0,
-      focusDy: 0,
-      pixelWidth: 0,
-    })
+    }))
 
     if (!wordsBySentence[sentenceIndex]) wordsBySentence[sentenceIndex] = []
     wordsBySentence[sentenceIndex].push(words[words.length - 1])
@@ -332,7 +325,7 @@ export function parseMarkdownText(text: string): DocumentModel {
     const id = `w${tokenIndex}`
 
     const linkUrl = inline.linkUrl || extractUrl(raw) || null
-    words.push({
+    words.push(createWord({
       id,
       tokenIndex,
       sentenceIndex,
@@ -346,18 +339,10 @@ export function parseMarkdownText(text: string): DocumentModel {
       linkUrl,
       imageUrl: null,
       imageAlt: null,
-      imageW: 0,
-      imageH: 0,
       breakAfter: false,
       breakAfterRows: 0,
       paragraphIndex: 0,
-      targetX: 0,
-      targetY: 0,
-      animX: 0,
-      animY: 0,
-      focusDy: 0,
-      pixelWidth: 0,
-    })
+    }))
 
     if (!wordsBySentence[sentenceIndex]) wordsBySentence[sentenceIndex] = []
     wordsBySentence[sentenceIndex].push(words[words.length - 1])
@@ -368,7 +353,7 @@ export function parseMarkdownText(text: string): DocumentModel {
   function pushImage(url: string, alt: string) {
     const label = alt || 'Image'
     const id = `w${tokenIndex}`
-    words.push({
+    words.push(createWord({
       id,
       tokenIndex,
       sentenceIndex,
@@ -382,18 +367,10 @@ export function parseMarkdownText(text: string): DocumentModel {
       linkUrl: safeMarkdownUrl(url) ?? null,
       imageUrl: url,
       imageAlt: label,
-      imageW: 0,
-      imageH: 0,
       breakAfter: true,
       breakAfterRows: 1,
       paragraphIndex: 0,
-      targetX: 0,
-      targetY: 0,
-      animX: 0,
-      animY: 0,
-      focusDy: 0,
-      pixelWidth: 0,
-    })
+    }))
 
     if (!wordsBySentence[sentenceIndex]) wordsBySentence[sentenceIndex] = []
     wordsBySentence[sentenceIndex].push(words[words.length - 1])
