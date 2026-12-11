@@ -269,8 +269,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let lineCut = new Uint8Array(0)
   let anchorCol = 0
   let anchorRow = 0
-  let foldX = 0
-  let foldY = 0
+  let fold = 0
+  let foldCentre = 0
+  let colMeanRows = 0
+  let colStartLine = new Int32Array(0)
 
   function applyDPR() {
     // Cap DPR at 2 for mobile perf (3x is 2.25x more pixels than 2x)
@@ -903,7 +905,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const targetCol = focusColumn()
       const dCol = targetCol - anchorCol
       const dRow = colStartRow[targetCol] - anchorRow
-      if (foldX === 0 || (Math.abs(dCol) < EPS && Math.abs(dRow) < 0.5)) {
+      if (fold === 0 || (Math.abs(dCol) < EPS && Math.abs(dRow) < 0.5)) {
         anchorCol = targetCol
         anchorRow = colStartRow[targetCol]
       } else {
@@ -977,12 +979,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (colStartWord.length < maxColumns + 1) {
       colStartWord = new Int32Array(maxColumns + 1)
       colStartRow = new Int32Array(maxColumns + 1)
+      colStartLine = new Int32Array(maxColumns + 1)
     }
     let count = 0
     let start = 0
     while (start < lines) {
       colStartWord[count] = lineWord[start]
       colStartRow[count] = lineRow[start]
+      colStartLine[count] = start
       count++
       const limit = lineRow[start] + budget
       let end = start + 1
@@ -990,13 +994,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (end >= lines) break
       let cut = end
       let paragraph = -1
-      for (let j = end; j > start; j--) {
+      const fullEnough = start + (end - start) * 0.85
+      for (let j = end; j > fullEnough; j--) {
         if (lineCut[j] === 2) {
           cut = j
           paragraph = -1
           break
         }
-        if (lineCut[j] === 1 && paragraph < 0 && j - start > (end - start) * 0.6) paragraph = j
+        if (lineCut[j] === 1 && paragraph < 0) paragraph = j
       }
       start = paragraph >= 0 ? paragraph : cut
     }
@@ -1004,15 +1009,22 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     colStartWord[count] = words.length
     colStartRow[count] = rows
     colMaxRows = 0
+    colMeanRows = rows / count
     colLabels.length = count
+    let heading = ''
+    let line = 0
     for (let k = 0; k < count; k++) {
       colMaxRows = Math.max(colMaxRows, colStartRow[k + 1] - colStartRow[k])
-      const first = words[colStartWord[k]]
-      let label = ''
-      if (first.baseScale > SCALE_EPS) {
-        for (let i = colStartWord[k]; i < colStartWord[k + 1] && words[i].paragraphIndex === first.paragraphIndex; i++) label += words[i].displayText
+      let continued = heading !== ''
+      for (; line <= colStartLine[k]; line++) {
+        const first = words[lineWord[line]]
+        if (lineCut[line] === 0 || first.baseScale <= SCALE_EPS || (sectionScale > 0 && first.baseScale !== sectionScale)) continue
+        heading = ''
+        for (let i = lineWord[line]; i < words.length && words[i].paragraphIndex === first.paragraphIndex; i++) heading += words[i].displayText
+        heading = heading.trim()
+        continued = line < colStartLine[k]
       }
-      colLabels[k] = label.trim()
+      colLabels[k] = continued && heading ? `… ${heading}` : heading
     }
     colCount = count
     anchorCol = focusColumn()
@@ -1043,17 +1055,23 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const open = ZOOM_TEXT_MIN_PX / fontSize
     const closed = minZoom()
     const amount = colCount < 2 || closed >= open || animZoom >= open ? 0 : Math.min(1, Math.log(open / animZoom) / Math.log(open / closed))
-    foldX = smooth(amount / 0.5)
-    foldY = smooth((amount - 0.5) / 0.5)
+    fold = amount
+    foldCentre = smooth((amount - 0.25) / 0.75)
+  }
+
+  function columnFold(k: number) {
+    const reach = Math.max(anchorCol, colCount - 1 - anchorCol, 1)
+    const distance = Math.abs(k - anchorCol) / reach
+    return smooth(fold * 1.6 - distance * 0.6)
   }
 
   function columnDx(k: number) {
-    return (foldX * (k - anchorCol) - foldY * ((colCount - 1) / 2 - anchorCol)) * columnPitch()
+    return (columnFold(k) * (k - anchorCol) - foldCentre * ((colCount - 1) / 2 - anchorCol)) * columnPitch()
   }
 
   function columnDy(k: number) {
     const rowAtPivot = (pivotY() - animPadY - animPanY) / metrics.lineH
-    return -(foldY * (colStartRow[k] - anchorRow) + foldY * (colMaxRows / 2 - (rowAtPivot - anchorRow))) * metrics.lineH
+    return -(columnFold(k) * (colStartRow[k] - anchorRow) + foldCentre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow))) * metrics.lineH
   }
 
   function firstWordAtRow(lo: number, hi: number, row: number) {
@@ -1081,9 +1099,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const from = firstWordAtRow(colStartWord[k], colStartWord[k + 1], Math.floor((top - dy) / lineH) - 30)
       const to = firstWordAtRow(from, colStartWord[k + 1], Math.ceil((bottom - dy) / lineH) + 1)
       if (from >= to) continue
+      const landed = columnFold(k)
       ctx.save()
       ctx.translate(dx, dy)
-      drawLineBars(words, from, to, focused, 1, true)
+      drawLineBars(words, from, to, focused, 1 - 2.8 * landed * (1 - landed), true)
       drawSearchHits(words, from, to, 0, true)
       ctx.restore()
     }
@@ -1100,13 +1119,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function drawColumnLabels() {
-    if (foldY <= 0) return
+    if (foldCentre <= 0) return
     const halfW = window.innerWidth / 2
     const width = metrics.maxCols * animZoom
     if (width < 36) return
     const chars = Math.floor(width / 5.6)
     ctx.font = `11px ${fontFamily}`
-    ctx.globalAlpha = 0.7 * foldY
+    ctx.globalAlpha = 0.7 * foldCentre * foldCentre
     for (let k = 0; k < colCount; k++) {
       const label = colLabels[k]
       if (!label) continue
@@ -1205,7 +1224,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const y = pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY
     let best: Word | null = null
     let bestDistance = Infinity
-    if (foldX > 0) {
+    if (fold > 0) {
       let k = 0
       let nearest = Infinity
       for (let c = 0; c < colCount; c++) {
@@ -1494,7 +1513,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.translate(-window.innerWidth / 2, -pivotY())
 
     updateFold()
-    if (foldX > 0) {
+    if (fold > 0) {
       drawColumns(hoveredGlobal)
       ctx.restore()
       drawColumnLabels()
