@@ -1,5 +1,6 @@
-import { marked, type Token, type Tokens } from 'marked'
+import { marked, Tokenizer, type Token, type Tokens } from 'marked'
 import { escapeBlockStart, escapeInlineText, unescapeBlockStart } from './parser'
+import { isWhitespace } from './whitespace'
 
 // ─── Public: Jina Preamble ─────────────────────────────────────────────────
 
@@ -64,10 +65,45 @@ export function stripJinaPreamble(raw: string): string {
 
 // ─── Public: Markdown to Text ──────────────────────────────────────────────
 
+const BLANK_LINE = /[^\S\n]*\n/y
+const UNDERLINE_START = / {0,3}[=-]/y
+
+function mayHaveSetextUnderline(src: string): boolean {
+  for (let newline = src.indexOf('\n'); newline !== -1; newline = src.indexOf('\n', newline + 1)) {
+    BLANK_LINE.lastIndex = newline + 1
+    if (BLANK_LINE.test(src)) return false
+    UNDERLINE_START.lastIndex = newline + 1
+    if (UNDERLINE_START.test(src)) return true
+  }
+  return false
+}
+
+const INLINE_TEXT_STOP = /[\\<!\[`*~_]|[hH][tT][tT][pP]|[fF][tT][pP]:\/\/|www\./g
+
+export class ReadingTokenizer extends Tokenizer {
+  override lheading(src: string) {
+    return mayHaveSetextUnderline(src) ? super.lheading(src) : undefined
+  }
+
+  override inlineText(src: string): Tokens.Text | undefined {
+    let start = 1
+    if (src[0] === '`' || src[0] === '~') {
+      while (src[start] === '`' || src[start] === '~') start++
+    }
+    INLINE_TEXT_STOP.lastIndex = start
+    const stop = INLINE_TEXT_STOP.exec(src)?.index ?? src.length
+    let wordEnd = stop
+    while (wordEnd < src.length && !isWhitespace(src.charCodeAt(wordEnd))) wordEnd++
+    if (src.lastIndexOf('@', wordEnd) !== -1 || src.lastIndexOf('  \n', stop) !== -1) return super.inlineText(src)
+    const raw = src.slice(0, stop)
+    return { type: 'text', raw, text: raw, escaped: this.lexer.state.inRawBlock }
+  }
+}
+
 export function markdownToReadingText(raw: string): string {
   if (!raw) return ''
   const source = normalizeMarkdownSource(stripJinaPreamble(raw))
-  const tokens = marked.lexer(source, { gfm: true, breaks: false })
+  const tokens = marked.lexer(source, { gfm: true, breaks: false, tokenizer: new ReadingTokenizer() })
   const lines: string[] = []
   for (const token of tokens) {
     appendBlockLines(token, lines)
@@ -80,7 +116,7 @@ export function markdownToReadingText(raw: string): string {
 export function markdownToParagraphs(raw: string): string[] {
   if (!raw) return []
   const source = normalizeMarkdownSource(stripJinaPreamble(raw))
-  const tokens = marked.lexer(source, { gfm: true, breaks: false })
+  const tokens = marked.lexer(source, { gfm: true, breaks: false, tokenizer: new ReadingTokenizer() })
   const paragraphs: string[] = []
   let buffer: string[] = []
 
@@ -252,7 +288,7 @@ function inlineTokensToText(tokens: any): string {
   let text = ''
   function flushText() {
     if (!text) return
-    parts.push(escapeInlineText(collapseInlineSpaces(text)))
+    parts.push(escapeInlineText(text))
     text = ''
   }
   for (const token of tokens) {
@@ -350,8 +386,12 @@ function collapseSpaces(value: string): string {
   return noBreaks.replace(/\n{3,}/g, '\n\n').trim()
 }
 
+const INLINE_SPACE_CHANGE = /\s[.,;:!?]|[\t\f\r]|[\t\f\r ]{2}/
+const INLINE_SPACE = /(\s+(?=[.,;:!?]))|[\t\f\r ]{2,}|[\t\f\r]/g
+
 function collapseInlineSpaces(value: string): string {
-  return value.replace(/[\t\f\r ]+/g, ' ').replace(/\s+([.,;:!?])/g, '$1')
+  if (!INLINE_SPACE_CHANGE.test(value)) return value
+  return value.replace(INLINE_SPACE, (_, beforePunctuation: string | undefined) => beforePunctuation ? '' : ' ')
 }
 
 function htmlToBlocks(html: string): string[] {

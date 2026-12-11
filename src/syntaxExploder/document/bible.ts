@@ -1,18 +1,10 @@
 import type { Word, DocumentModel } from './types'
 import { createWord } from './word'
-import { parseText } from './parser'
+import { parseText, extractUrl } from './parser'
+import { isWhitespace } from './whitespace'
 
 // ─── Internal Helpers ──────────────────────────────────────────────────────
 
-
-function extractUrl(raw: string): string | undefined {
-  const match = raw.match(/https?:\/\/\S+/i)
-  if (!match) return undefined
-  let url = match[0]
-  url = url.replace(/^[([<{]+/, '')
-  url = url.replace(/[)\]}>.,;:!?]+$/, '')
-  return url
-}
 
 /** Normalize smart quotes/apostrophes to ASCII equivalents */
 function normalizeQuotes(text: string): string {
@@ -29,33 +21,45 @@ function normalizeQuotes(text: string): string {
  * Heuristic: find numbers followed by any letter/quote, check if mostly sequential.
  */
 export function detectBibleVerses(text: string): { isBible: boolean; verseNumbers: number[] } {
-  text = normalizeQuotes(text)
-  // Match: number at start or after space, followed by space + any letter/quote
-  // e.g., '31 "If...' or "32 There..." or "38 nor..."
-  const pattern = /(?:^|\s)(\d{1,3})\s+(?=["']?[A-Za-z])/gm
-  const matches = [...text.matchAll(pattern)]
+  const matches = [...text.matchAll(VERSE_NUMBER)]
   const numbers = matches.map(m => parseInt(m[1], 10))
 
   if (numbers.length < 3) return { isBible: false, verseNumbers: [] }
 
-  // Check for sequential run (allow gaps up to 3 for missing verses)
   let sequentialCount = 0
   for (let i = 1; i < numbers.length; i++) {
     const diff = numbers[i] - numbers[i - 1]
     if (diff >= 1 && diff <= 3) sequentialCount++
   }
 
-  // 70%+ sequential = bible mode
   const ratio = sequentialCount / (numbers.length - 1)
-  let afterBreak = 0
-  for (const match of matches) {
-    const before = text.slice(0, match.index).trimEnd()
-    if (match[0][0] === '\n' || before === '' || /[.,;:!?"')\]-]$/.test(before)) afterBreak++
-  }
-  const wordsPerVerse = text.split(/\s+/).length / numbers.length
-  const isBible = ratio >= 0.7 && afterBreak / numbers.length >= 0.6 && wordsPerVerse <= 80
+  const isBible = ratio >= 0.7 && versesAfterBreak(text, matches) / numbers.length >= 0.6 && countWords(text) / numbers.length <= 80
 
   return { isBible, verseNumbers: isBible ? numbers : [] }
+}
+
+const VERSE_NUMBER = /(?:^|\s)(\d{1,3})\s+(?=["'\u2018-\u201F]?[A-Za-z])/gm
+const BREAK_BEFORE_VERSE = /[.,;:!?"')\]\-\u2018-\u201F\u2013\u2014]/
+
+function versesAfterBreak(text: string, matches: RegExpExecArray[]): number {
+  let afterBreak = 0
+  for (const match of matches) {
+    let end = match.index
+    while (end > 0 && isWhitespace(text.charCodeAt(end - 1))) end--
+    if (match[0][0] === '\n' || end === 0 || BREAK_BEFORE_VERSE.test(text[end - 1])) afterBreak++
+  }
+  return afterBreak
+}
+
+function countWords(text: string): number {
+  let count = 1
+  let inSpace = false
+  for (let i = 0; i < text.length; i++) {
+    const space = isWhitespace(text.charCodeAt(i))
+    if (space && !inSpace) count++
+    inSpace = space
+  }
+  return count
 }
 
 // ─── Public: Bible Splitting ───────────────────────────────────────────────
@@ -115,24 +119,24 @@ export function parseBibleText(text: string): DocumentModel {
     // Add verse number as first word (dimmed/small)
     if (verseNum) {
       const id = `w${tokenIndex}`
-      words.push(createWord({
+      words.push(createWord(
         id,
         tokenIndex,
-        sentenceIndex: verseIdx,
-        text: verseNum,
-        displayText: verseNum + ' ',
-        spaceAfter: true,
-        baseScale: 0.85,
-        baselineShift: 0,
-        fontStyle: 'normal',
-        fontWeight: 'normal',
-        linkUrl: null,
-        imageUrl: null,
-        imageAlt: null,
-        breakAfter: false,
-        breakAfterRows: 0,
-        paragraphIndex: 0,
-      }))
+        verseIdx,
+        verseNum,
+        verseNum + ' ',
+        true,
+        0.85,
+        0,
+        'normal',
+        'normal',
+        null,
+        null,
+        null,
+        false,
+        0,
+        0,
+      ))
       if (!wordsBySentence[verseIdx]) wordsBySentence[verseIdx] = []
       wordsBySentence[verseIdx].push(words[words.length - 1])
       tokenIndex++
@@ -143,24 +147,24 @@ export function parseBibleText(text: string): DocumentModel {
       const id = `w${tokenIndex}`
       const linkUrl = extractUrl(token.raw) ?? null
 
-      words.push(createWord({
+      words.push(createWord(
         id,
         tokenIndex,
-        sentenceIndex: verseIdx,
-        text: token.raw,
-        displayText: token.displayText,
-        spaceAfter: token.spaceAfter,
-        baseScale: 1,
-        baselineShift: 0,
-        fontStyle: 'normal',
-        fontWeight: 'normal',
+        verseIdx,
+        token.raw,
+        token.displayText,
+        token.spaceAfter,
+        1,
+        0,
+        'normal',
+        'normal',
         linkUrl,
-        imageUrl: null,
-        imageAlt: null,
-        breakAfter: false,
-        breakAfterRows: 0,
-        paragraphIndex: 0,
-      }))
+        null,
+        null,
+        false,
+        0,
+        0,
+      ))
 
       if (!wordsBySentence[verseIdx]) wordsBySentence[verseIdx] = []
       wordsBySentence[verseIdx].push(words[words.length - 1])

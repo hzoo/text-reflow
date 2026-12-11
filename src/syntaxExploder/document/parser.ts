@@ -2,6 +2,7 @@ import type { Word, DocumentModel } from './types'
 import { createWord } from './word'
 import { ABBREVIATIONS } from './constants'
 import { parseBibleText, detectBibleVerses } from './bible'
+import { isWhitespace } from './whitespace'
 
 // ─── Internal Types ────────────────────────────────────────────────────────
 
@@ -26,11 +27,21 @@ type InlineSegment = {
 // ─── Constants ─────────────────────────────────────────────────────────────
 
 const SENTENCE_END = /[.!?]["'"'\)\]]*$/
-const SENTENCE_SKIP = /[.!?]["'"'\)\]]*,$/
 
 // ─── Internal Helpers ──────────────────────────────────────────────────────
 
+function isFootnotePunct(code: number): boolean {
+  return code === 46 || code === 44 || code === 59 || code === 58 || code === 33 || code === 63
+}
+
 function splitFootnoteToken(raw: string): FootnoteSplit | null {
+  const n = raw.length
+  const last = raw.charCodeAt(n - 1)
+  if (last !== 93) {
+    if (n < 3 || !isFootnotePunct(last)) return null
+    const before = raw.charCodeAt(n - 2)
+    if (before !== 93 && (before < 48 || before > 57)) return null
+  }
   const bracketed = raw.match(/^(.+?)\[\^(\d+)\]([.,;:!?])?$/)
   if (bracketed) {
     return { base: bracketed[1], marker: bracketed[2], punct: bracketed[3] }
@@ -49,7 +60,8 @@ function splitFootnoteToken(raw: string): FootnoteSplit | null {
   return null
 }
 
-function extractUrl(raw: string): string | undefined {
+export function extractUrl(raw: string): string | undefined {
+  if (!raw.includes('://')) return undefined
   const match = raw.match(/https?:\/\/\S+/i)
   if (!match) return undefined
   let url = match[0]
@@ -63,8 +75,9 @@ function isLikelyImageUrl(url: string): boolean {
 }
 
 function isSentenceEnd(raw: string, nextRaw?: string): boolean {
+  const last = raw.charCodeAt(raw.length - 1)
+  if (last !== 46 && last !== 33 && last !== 63 && last !== 34 && last !== 39 && last !== 41 && last !== 93) return false
   if (!SENTENCE_END.test(raw)) return false
-  if (SENTENCE_SKIP.test(raw)) return false
 
   const cleaned = stripTrailingQuotes(raw)
   if (isAbbreviation(cleaned)) return false
@@ -220,64 +233,69 @@ export function splitParagraphs(text: string): string[] {
 
 // ─── Public: Plain Text Parsing ────────────────────────────────────────────
 
-export function parseText(text: string): DocumentModel {
-  const words: Word[] = []
-  const wordsBySentence: Word[][] = []
+function skipNonWhitespace(text: string, i: number): number {
+  while (i < text.length && !isWhitespace(text.charCodeAt(i))) i++
+  return i
+}
 
-  let tokenIndex = 0
-  let sentenceIndex = 0
+function skipWhitespace(text: string, i: number): number {
+  while (i < text.length && isWhitespace(text.charCodeAt(i))) i++
+  return i
+}
 
-  // token + trailing whitespace
-  const re = /\S+(\s+|$)/g
-  const tokens = Array.from(text.matchAll(re)).map(match => {
-    const token = match[0]
-    const raw = token.replace(/\s+$/g, '')
-    return {
-      token,
-      raw,
-      spaceAfter: /\s+$/.test(token),
-      displayText: raw + (/\s+$/.test(token) ? ' ' : ''),
-    }
-  })
+function splitTokens(text: string): string[] {
+  const raws: string[] = []
+  for (let start = skipWhitespace(text, 0); start < text.length;) {
+    const end = skipNonWhitespace(text, start)
+    raws.push(text.slice(start, end))
+    start = skipWhitespace(text, end)
+  }
+  return raws
+}
+
+function appendText(text: string, words: Word[], wordsBySentence: Word[][], sentenceStart: number, paragraphIndex: number) {
+  let sentenceIndex = sentenceStart
+  const raws: string[] = []
+  const gaps: string[] = []
+  for (let start = skipWhitespace(text, 0); start < text.length;) {
+    const end = skipNonWhitespace(text, start)
+    const next = skipWhitespace(text, end)
+    raws.push(text.slice(start, end))
+    gaps.push(text.slice(end, next))
+    start = next
+  }
 
   function pushWord(raw: string, spaceAfter: boolean, baseScale: number, baselineShift: number, skipSentenceEnd: boolean, breakAfter: boolean, breakAfterRows: number, nextRaw?: string) {
-    const displayText = raw + (spaceAfter ? ' ' : '')
-    const id = `w${tokenIndex}`
-
-    const linkUrl = extractUrl(raw) ?? null
-    words.push(createWord({
-      id,
+    const tokenIndex = words.length
+    const word = createWord(
+      `w${tokenIndex}`,
       tokenIndex,
       sentenceIndex,
-      text: raw,
-      displayText,
+      raw,
+      spaceAfter ? raw + ' ' : raw,
       spaceAfter,
       baseScale,
       baselineShift,
-      fontStyle: 'normal',
-      fontWeight: 'normal',
-      linkUrl,
-      imageUrl: null,
-      imageAlt: null,
+      'normal',
+      'normal',
+      extractUrl(raw) ?? null,
+      null,
+      null,
       breakAfter,
       breakAfterRows,
-      paragraphIndex: 0,
-    }))
-
-    if (!wordsBySentence[sentenceIndex]) wordsBySentence[sentenceIndex] = []
-    wordsBySentence[sentenceIndex].push(words[words.length - 1])
-
+      paragraphIndex,
+    )
+    words.push(word)
+    ;(wordsBySentence[sentenceIndex] ??= []).push(word)
     if (!skipSentenceEnd && isSentenceEnd(raw, nextRaw)) sentenceIndex++
-    tokenIndex++
   }
 
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]
-    const raw = token.raw
-    const spaceAfter = token.spaceAfter
-    const breakAfter = /\n/.test(token.token)
+  for (let i = 0; i < raws.length; i++) {
+    const raw = raws[i]
+    const spaceAfter = gaps[i] !== ''
+    const breakAfter = gaps[i].includes('\n')
     const breakAfterRows = breakAfter ? 1 : 0
-    const nextRaw = tokens[i + 1]?.raw
+    const nextRaw = raws[i + 1]
 
     const split = splitFootnoteToken(raw)
     if (split) {
@@ -295,122 +313,118 @@ export function parseText(text: string): DocumentModel {
 
     pushWord(raw, spaceAfter, 1, 0, false, breakAfter, breakAfterRows, nextRaw)
   }
+}
 
+export function parseText(text: string): DocumentModel {
+  const words: Word[] = []
+  const wordsBySentence: Word[][] = []
+  appendText(text, words, wordsBySentence, 0, 0)
   const finalSentenceCount = words.length > 0 ? words[words.length - 1].sentenceIndex + 1 : 0
-
-  // Single paragraph → all words in paragraph 0
-  const wordsByParagraph: Word[][] = [words]
-
-  return { 
-    words, 
-    sentenceCount: finalSentenceCount, 
-    wordsBySentence, 
-    wordsByParagraph,
+  return {
+    words,
+    sentenceCount: finalSentenceCount,
+    wordsBySentence,
+    wordsByParagraph: [words],
     paragraphs: [text],
-    sentenceCounts: [finalSentenceCount]
+    sentenceCounts: [finalSentenceCount],
   }
 }
 
 // ─── Public: Markdown Text Parsing ─────────────────────────────────────────
 
-export function parseMarkdownText(text: string): DocumentModel {
-  const words: Word[] = []
-  const wordsBySentence: Word[][] = []
+function imageFromSegment(segment: InlineSegment): { url: string; alt: string } | null {
+  const url = segment.style.imageUrl || segment.style.linkUrl
+  if (!url) return null
+  const rawLabel = segment.text.trim()
+  const cleaned = rawLabel.replace(/^image\s*:\s*/i, '').trim()
+  const alt = cleaned || 'Image'
+  if (segment.style.imageUrl) return { url, alt }
+  if (!isLikelyImageUrl(url)) return null
+  if (/^image\b/i.test(rawLabel) || rawLabel === '') return { url, alt }
+  return null
+}
 
-  let tokenIndex = 0
-  let sentenceIndex = 0
+function parseLine(line: string): { style: BlockStyle; content: string; marker?: string } {
+  const trimmed = line.trim()
+  const unescaped = unescapeBlockStart(trimmed)
+  if (unescaped !== trimmed) return { style: 'body', content: unescaped }
+  if (trimmed.startsWith('# ')) return { style: 'title', content: trimmed.replace(/^#\s+/, '') }
+  if (trimmed.startsWith('## ')) return { style: 'heading', content: trimmed.replace(/^##\s+/, '') }
+  if (/^[-*+]\s+/.test(trimmed)) return { style: 'bullet', content: trimmed.replace(/^[-*+]\s+/, '') }
+  const orderedMatch = trimmed.match(/^(\d+)\.\s+(.+)/)
+  if (orderedMatch) return { style: 'bullet', content: orderedMatch[2], marker: `${orderedMatch[1]}.` }
+  return { style: 'body', content: trimmed }
+}
 
-  function pushWord(raw: string, spaceAfter: boolean, baseScale: number, baselineShift: number, inline: InlineStyle, skipSentenceEnd = false) {
-    const displayText = raw + (spaceAfter ? ' ' : '')
-    const id = `w${tokenIndex}`
+function baseScaleFor(style: BlockStyle): number {
+  if (style === 'title') return 1.08
+  if (style === 'heading') return 1.04
+  return 1
+}
 
-    const linkUrl = inline.linkUrl || extractUrl(raw) || null
-    words.push(createWord({
-      id,
+function appendMarkdown(text: string, words: Word[], wordsBySentence: Word[][], sentenceStart: number, fixedParagraph: number | null) {
+  const start = words.length
+  let sentenceIndex = sentenceStart
+  let paragraphIndex = fixedParagraph ?? 0
+
+  function lastWord(): Word | undefined {
+    return words.length > start ? words[words.length - 1] : undefined
+  }
+
+  function pushWord(raw: string, spaceAfter: boolean, baseScale: number, baselineShift: number, inline: InlineStyle, skipSentenceEnd: boolean) {
+    const tokenIndex = words.length
+    const word = createWord(
+      `w${tokenIndex}`,
       tokenIndex,
       sentenceIndex,
-      text: raw,
-      displayText,
+      raw,
+      spaceAfter ? raw + ' ' : raw,
       spaceAfter,
       baseScale,
       baselineShift,
-      fontStyle: inline.fontStyle,
-      fontWeight: inline.fontWeight,
-      linkUrl,
-      imageUrl: null,
-      imageAlt: null,
-      breakAfter: false,
-      breakAfterRows: 0,
-      paragraphIndex: 0,
-    }))
-
-    if (!wordsBySentence[sentenceIndex]) wordsBySentence[sentenceIndex] = []
-    wordsBySentence[sentenceIndex].push(words[words.length - 1])
+      inline.fontStyle,
+      inline.fontWeight,
+      inline.linkUrl || extractUrl(raw) || null,
+      null,
+      null,
+      false,
+      0,
+      paragraphIndex,
+    )
+    words.push(word)
+    ;(wordsBySentence[sentenceIndex] ??= []).push(word)
     if (!skipSentenceEnd && isSentenceEnd(raw)) sentenceIndex++
-    tokenIndex++
   }
 
   function pushImage(url: string, alt: string) {
     const label = alt || 'Image'
-    const id = `w${tokenIndex}`
-    words.push(createWord({
-      id,
+    const tokenIndex = words.length
+    const word = createWord(
+      `w${tokenIndex}`,
       tokenIndex,
       sentenceIndex,
-      text: label,
-      displayText: label,
-      spaceAfter: false,
-      baseScale: 1,
-      baselineShift: 0,
-      fontStyle: 'normal',
-      fontWeight: 'normal',
-      linkUrl: safeMarkdownUrl(url) ?? null,
-      imageUrl: url,
-      imageAlt: label,
-      breakAfter: true,
-      breakAfterRows: 1,
-      paragraphIndex: 0,
-    }))
-
-    if (!wordsBySentence[sentenceIndex]) wordsBySentence[sentenceIndex] = []
-    wordsBySentence[sentenceIndex].push(words[words.length - 1])
-    tokenIndex++
-  }
-
-  function imageFromSegment(segment: InlineSegment): { url: string; alt: string } | null {
-    const url = segment.style.imageUrl || segment.style.linkUrl
-    if (!url) return null
-    const rawLabel = segment.text.trim()
-    const cleaned = rawLabel.replace(/^image\s*:\s*/i, '').trim()
-    const alt = cleaned || 'Image'
-    if (segment.style.imageUrl) return { url, alt }
-    if (!isLikelyImageUrl(url)) return null
-    if (/^image\b/i.test(rawLabel) || rawLabel === '') return { url, alt }
-    return null
-  }
-
-  function parseLine(line: string): { style: BlockStyle; content: string; marker?: string } {
-    const trimmed = line.trim()
-    const unescaped = unescapeBlockStart(trimmed)
-    if (unescaped !== trimmed) return { style: 'body', content: unescaped }
-    if (trimmed.startsWith('# ')) return { style: 'title', content: trimmed.replace(/^#\s+/, '') }
-    if (trimmed.startsWith('## ')) return { style: 'heading', content: trimmed.replace(/^##\s+/, '') }
-    if (/^[-*+]\s+/.test(trimmed)) return { style: 'bullet', content: trimmed.replace(/^[-*+]\s+/, '') }
-    const orderedMatch = trimmed.match(/^(\d+)\.\s+(.+)/)
-    if (orderedMatch) return { style: 'bullet', content: orderedMatch[2], marker: `${orderedMatch[1]}.` }
-    return { style: 'body', content: trimmed }
-  }
-
-  function baseScaleFor(style: BlockStyle): number {
-    if (style === 'title') return 1.08
-    if (style === 'heading') return 1.04
-    return 1
+      label,
+      label,
+      false,
+      1,
+      0,
+      'normal',
+      'normal',
+      safeMarkdownUrl(url) ?? null,
+      url,
+      label,
+      true,
+      1,
+      paragraphIndex,
+    )
+    words.push(word)
+    ;(wordsBySentence[sentenceIndex] ??= []).push(word)
   }
 
   function applyLeadingSpace(text: string): string {
     if (!text) return text
     if (!/^\s+/.test(text)) return text
-    const prev = words[words.length - 1]
+    const prev = lastWord()
     if (prev && !prev.spaceAfter) {
       prev.spaceAfter = true
       prev.displayText = `${prev.text} `
@@ -419,18 +433,17 @@ export function parseMarkdownText(text: string): DocumentModel {
     return text.replace(/^\s+/, '')
   }
 
-  const lines = text.split(/\n/)
-  let paragraphIndex = 0
+  const lines = text.split('\n')
   let inlineState = newInlineMarkerState()
   for (const line of lines) {
     const trimmed = line.trim()
     if (!trimmed) {
-      const prev = words[words.length - 1]
+      const prev = lastWord()
       if (prev) {
         prev.breakAfter = true
         prev.breakAfterRows = Math.max(prev.breakAfterRows, 2)
       }
-      paragraphIndex++
+      if (fixedParagraph === null) paragraphIndex++
       inlineState = newInlineMarkerState()
       continue
     }
@@ -448,7 +461,7 @@ export function parseMarkdownText(text: string): DocumentModel {
     for (const segment of segments) {
       const imageInfo = imageFromSegment(segment)
       if (imageInfo) {
-        const prev = words[words.length - 1]
+        const prev = lastWord()
         if (prev && !prev.breakAfter) {
           prev.breakAfter = true
           prev.breakAfterRows = Math.max(prev.breakAfterRows, 1)
@@ -464,11 +477,11 @@ export function parseMarkdownText(text: string): DocumentModel {
         linkUrl: segment.style.linkUrl,
         imageUrl: segment.style.imageUrl,
       }
-      const re = /\S+(\s+|$)/g
-      for (const match of segmentText.matchAll(re)) {
-        const token = match[0]
-        const raw = token.replace(/\s+$/g, '')
-        const spaceAfter = /\s+$/.test(token)
+      const raws = splitTokens(segmentText)
+      const spaceAtEnd = isWhitespace(segmentText.charCodeAt(segmentText.length - 1))
+      for (let t = 0; t < raws.length; t++) {
+        const raw = raws[t]
+        const spaceAfter = t < raws.length - 1 || spaceAtEnd
         const isListMarker = style === 'bullet' && isLineStartWord && (/^[-*+]$/.test(raw) || /^\d+\.$/.test(raw))
         const split = splitFootnoteToken(raw)
         if (split) {
@@ -488,30 +501,30 @@ export function parseMarkdownText(text: string): DocumentModel {
     }
     if (words.length > lineWordStart && sentenceIndex === lineSentenceStart) sentenceIndex++
 
-    const prev = words[words.length - 1]
-    if (prev && words.length > lineWordStart) {
+    if (words.length > lineWordStart) {
+      const prev = words[words.length - 1]
       prev.breakAfter = true
       prev.breakAfterRows = Math.max(prev.breakAfterRows, breakRows)
     }
-
-    for (let i = lineWordStart; i < words.length; i++) {
-      words[i].paragraphIndex = paragraphIndex
-    }
   }
+}
+
+export function parseMarkdownText(text: string): DocumentModel {
+  const words: Word[] = []
+  const wordsBySentence: Word[][] = []
+  appendMarkdown(text, words, wordsBySentence, 0, null)
 
   const finalSentenceCount = words.length > 0 ? words[words.length - 1].sentenceIndex + 1 : 0
 
-  // Build wordsByParagraph from collected words
   const wordsByParagraph: Word[][] = []
   for (const word of words) {
-    if (!wordsByParagraph[word.paragraphIndex]) wordsByParagraph[word.paragraphIndex] = []
-    wordsByParagraph[word.paragraphIndex].push(word)
+    (wordsByParagraph[word.paragraphIndex] ??= []).push(word)
   }
 
-  return { 
-    words, 
-    sentenceCount: finalSentenceCount, 
-    wordsBySentence, 
+  return {
+    words,
+    sentenceCount: finalSentenceCount,
+    wordsBySentence,
     wordsByParagraph,
     paragraphs: [text],
     sentenceCounts: [finalSentenceCount],
@@ -521,66 +534,36 @@ export function parseMarkdownText(text: string): DocumentModel {
 // ─── Public: Document Creation ─────────────────────────────────────────────
 
 export function parseDocument(paragraphs: string[], useMarkdown: boolean): DocumentModel {
-  // Auto-detect Bible verses on full text
   const fullText = paragraphs.join('\n\n')
-  const { isBible } = detectBibleVerses(fullText)
-  if (isBible) {
+  if (detectBibleVerses(fullText).isBible) {
     return parseBibleText(fullText)
   }
 
   const words: Word[] = []
   const wordsBySentence: Word[][] = []
-
-  const create = useMarkdown ? parseMarkdownText : parseText
-  let tokenOffset = 0
+  const wordsByParagraph: Word[][] = []
+  const sentenceCounts: number[] = new Array(paragraphs.length).fill(0)
   let sentenceOffset = 0
 
   for (let paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex++) {
     const paragraph = paragraphs[paragraphIndex]
     if (!paragraph) continue
-    const doc = create(paragraph)
-
-    for (const word of doc.words) {
-      word.tokenIndex += tokenOffset
-      word.sentenceIndex += sentenceOffset
-      word.id = `w${word.tokenIndex}`
-      word.paragraphIndex = paragraphIndex
-      words.push(word)
-      ;(wordsBySentence[word.sentenceIndex] ??= []).push(word)
-    }
-
-    tokenOffset += doc.words.length
-    sentenceOffset += doc.sentenceCount
+    const start = words.length
+    if (useMarkdown) appendMarkdown(paragraph, words, wordsBySentence, sentenceOffset, paragraphIndex)
+    else appendText(paragraph, words, wordsBySentence, sentenceOffset, paragraphIndex)
+    if (words.length === start) continue
+    const lastSentence = words[words.length - 1].sentenceIndex
+    wordsByParagraph[paragraphIndex] = words.slice(start)
+    sentenceCounts[paragraphIndex] = lastSentence - words[start].sentenceIndex + 1
+    sentenceOffset = lastSentence + 1
   }
 
-  const finalSentenceCount = words.length > 0 ? words[words.length - 1].sentenceIndex + 1 : 0
-
-  // Build wordsByParagraph from collected words
-  const wordsByParagraph: Word[][] = []
-  for (const word of words) {
-    if (!wordsByParagraph[word.paragraphIndex]) wordsByParagraph[word.paragraphIndex] = []
-    wordsByParagraph[word.paragraphIndex].push(word)
-  }
-
-  // Calculate sentence counts per paragraph
-  const finalSentenceCounts = new Array(paragraphs.length).fill(0)
-  for (let i = 0; i < paragraphs.length; i++) {
-    const paraWords = wordsByParagraph[i]
-    if (!paraWords || paraWords.length === 0) {
-      finalSentenceCounts[i] = 0
-    } else {
-      const first = paraWords[0].sentenceIndex
-      const last = paraWords[paraWords.length - 1].sentenceIndex
-      finalSentenceCounts[i] = last - first + 1
-    }
-  }
-
-  return { 
-    words, 
-    sentenceCount: finalSentenceCount, 
-    wordsBySentence, 
+  return {
+    words,
+    sentenceCount: sentenceOffset,
+    wordsBySentence,
     wordsByParagraph,
     paragraphs,
-    sentenceCounts: finalSentenceCounts
+    sentenceCounts,
   }
 }
