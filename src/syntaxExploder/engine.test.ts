@@ -1084,3 +1084,21 @@ test('in a window too narrow for a second column, reading, stepping, swiping, cl
     expect(Bun.hash(frames.join('\n')).toString(36)).toMatchSnapshot()
   })
 })
+
+test('an image that finishes loading leaves the lines of the paragraph being read as they were', () => {
+  const paragraph = ['Rain', 'Wind', 'Snow', 'Fog', 'Hail', 'Sun', 'Frost', 'Mist', 'Dew', 'Ice', 'Heat', 'Cloud', 'Gale', 'Haze', 'Sleet', 'Smog'].map((name, i) => `${name} came a ${'x'.repeat(3 + (i * 7) % 11)} way over the ${'y'.repeat(2 + (i * 5) % 13)} hill and stayed.`).join(' ')
+  withCanvas(`${paragraph}\n\n[[image:https://example.com/image.png]]Example[[/image]]\n\n${paragraph}`, ({ flushFrame, focusSentence, images, drawnText }) => {
+    focusSentence(13)
+    for (let i = 0; i < 200; i++) flushFrame()
+    const lines = () => {
+      drawnText.length = 0
+      focusSentence(13)
+      flushFrame()
+      return drawnText.slice(0, 60).map(entry => `${entry.text}@${entry.x},${entry.y}`)
+    }
+    const before = lines()
+    images[0].load(300, 100)
+    for (let i = 0; i < 200; i++) flushFrame()
+    expect(lines()).toEqual(before)
+  })
+})

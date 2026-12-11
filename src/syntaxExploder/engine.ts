@@ -199,7 +199,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     requestAnimationFrame(() => {
       imageRelayoutPending = false
       if (destroyed) return
-      layoutForSettings(true)
+      layoutForSettings(true, false)
       notifyStateChange()
     })
   }
@@ -736,13 +736,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return visibleWords[index] === wrapPin.word ? { index, x: wrapPin.x } : undefined
   }
 
-  function layoutForSettings(useAnchor: boolean) {
+  function layoutForSettings(useAnchor: boolean, repin = useAnchor) {
     if (useAnchor && Math.abs(panY - animPanY) > window.innerHeight) {
       animPanY = panY
       snapWordsToTargets()
     }
-    if (useAnchor) pinFocusedSentence()
-    else wrapPin = null
+    if (repin) pinFocusedSentence()
+    else if (!useAnchor) wrapPin = null
     if (!autoFont || visibleWords.length === 0) {
       layoutCurrentBeat(true, useAnchor)
       return
