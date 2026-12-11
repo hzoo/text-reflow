@@ -1,5 +1,6 @@
 import { signal, computed, effect, batch } from '@preact/signals'
-import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, extractMetadata } from '../syntaxExploder/document'
+import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, extractMetadata, type DocumentModel } from '../syntaxExploder/document'
+import { suggestWords, type Suggestions } from '../syntaxExploder/suggest'
 import { type BeatId, type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
 import { migrateOldStorage, activeEntry$, library$, addStarterEntry } from './library'
@@ -261,6 +262,32 @@ export function readingSentenceText(): string {
   const sentence = globalSentence$.peek()
   return sentence === null ? '' : sentenceText(document$.peek().wordsBySentence[sentence])
 }
+
+const suggestionCache = new WeakMap<DocumentModel, Suggestions>()
+const suggestionsVersion$ = signal(0)
+let suggesting: DocumentModel | null = null
+export const suggestions$ = computed(() => {
+  void suggestionsVersion$.value
+  return suggestionCache.get(document$.value) ?? null
+})
+
+function whenIdle(fn: () => void) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 250 })
+  else setTimeout(fn, 0)
+}
+
+effect(() => {
+  if (!searchOpen$.value) return
+  const model = document$.value
+  if (suggestionCache.has(model) || suggesting === model) return
+  suggesting = model
+  whenIdle(() => {
+    if (suggesting !== model) return
+    suggesting = null
+    suggestionCache.set(model, suggestWords(model))
+    suggestionsVersion$.value++
+  })
+})
 
 export const sentenceCounts$ = computed(() => document$.value.sentenceCounts)
 export type Heading = { sentence: number; text: string; level: number }

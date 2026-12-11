@@ -142,6 +142,10 @@ export function App({ engine }: AppProps) {
     const query = searchOpen$.value ? searchQuery$.value : ''
     if (!engine || engine.getModel() !== model) return
     searchHits$.value = engine.setSearch(query)
+    if (findPending) {
+      findPending = false
+      untracked(() => findSearch(engine))
+    }
   })
 
   useSignalEffect(() => {
@@ -234,7 +238,7 @@ export function App({ engine }: AppProps) {
       />
       <ArticleHeader />
       <SectionSpine onPick={(sentence) => jumpTo(engineRef.current, sentence)} />
-      <SearchBar onStep={(direction) => stepSearch(engineRef.current, direction)} />
+      <SearchBar onStep={(direction) => stepSearch(engineRef.current, direction)} onPick={(word) => pickSearch(engineRef.current, word)} />
       <ControlPanel />
       {debug$.value && <DebugPanel data={debugData.value} />}
       <PasteToast />
@@ -285,6 +289,7 @@ export function applyEngineScope(engine: Engine, opts: { snap?: boolean } = { sn
 }
 
 const jumpStack: number[] = []
+let findPending = false
 
 function rememberPlace(sentence: number) {
   if (jumpStack[jumpStack.length - 1] !== sentence) jumpStack.push(sentence)
@@ -336,6 +341,19 @@ function stepSearch(engine: Engine, direction: -1 | 1) {
     ? hits.find(sentence => sentence > from) ?? hits[0]
     : [...hits].reverse().find(sentence => sentence < from) ?? hits[hits.length - 1]
   jumpTo(engine, target)
+}
+
+function pickSearch(engine: Engine, word: string) {
+  if (searchQuery$.peek() === word) return findSearch(engine)
+  findPending = true
+  searchQuery$.value = word
+}
+
+function findSearch(engine: Engine) {
+  const hits = stepTargets()
+  if (hits.length === 0) return
+  const from = globalSentence$.peek() ?? 0
+  jumpTo(engine, hits.find(sentence => sentence >= from) ?? hits[0])
 }
 
 function restartReading(engine: Engine) {
