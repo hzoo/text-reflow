@@ -32,7 +32,7 @@ type EngineStateUpdate = {
   debug?: boolean
 }
 
-type Sequence = { flow: Flow; placed: Int32Array; units: number }
+type Sequence = { flow: Flow; placed: Int32Array; units: number; sectionScale: number }
 
 type LayoutScope =
   | { mode: 'full'; paragraphBreakRows: number }
@@ -419,7 +419,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function sequenceFor(words: Word[]): Sequence {
     if (words === model.words && fullSequence) return fullSequence
     const flow = buildFlow(words, widthIds)
-    const next = { flow, placed: new Int32Array(flow.blockCount), units: -1 }
+    const next = { flow, placed: new Int32Array(flow.blockCount), units: -1, sectionScale: -1 }
     if (words === model.words) fullSequence = next
     return next
   }
@@ -1147,7 +1147,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (viewH / (rows * metrics.lineH) >= ZOOM_TEXT_MIN_PX / fontSize) return
     const budget = Math.max(20, Math.round(Math.sqrt(rows * (columnPitch() / metrics.lineH) * (viewH / window.innerWidth))))
 
-    const sectionScale = sectionScaleOf(words)
+    if (sequence.sectionScale < 0) sequence.sectionScale = sectionScaleOf(words)
+    const sectionScale = sequence.sectionScale
 
     const { lineStart: lineWord, lineRow, lineCount: lines } = layout!
     if (lineCut.length < lines + 1) lineCut = new Uint8Array(lines + 1)
