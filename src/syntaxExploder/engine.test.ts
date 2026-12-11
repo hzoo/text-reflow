@@ -966,6 +966,8 @@ test('every word the engine places matches a full layout of the same text, and n
         ['glide', () => { engine.goToGlobal(sentence()); frames(int(1, 4)) }],
         ['next', () => { engine.nextSentence(); engine.nextSentence() }],
         ['prev', () => engine.prevSentence()],
+        ['unfocus', () => engine.setSentence(null)],
+        ['far glide then width', () => { engine.goToGlobal(sentence()); setMaxWidth(int(250, 1000)) }],
         ['map', () => { engine.setZoom(0); frames(int(5, 200)) }],
         ['half zoom', () => engine.setZoom(0.3 + r() * 0.5)],
         ['zoom in', () => engine.setZoom(1)],
@@ -1002,6 +1004,8 @@ test('every word the engine places matches a full layout of the same text, and n
         frames(r() < 0.2 ? 120 : int(1, 12))
         const where = `doc ${doc.seed} step ${step} ${name}`
         expect(`${where} ${paintErrors.join(' ')}`).toBe(`${where} `)
+        const lost = model.words.findIndex(w => !Number.isFinite(w.animX) || !Number.isFinite(w.animY) || !Number.isFinite(w.focusDy))
+        expect(`${where} ${lost}`).toBe(`${where} -1`)
         const result = oracleMismatch(engine.inspect(), oracle, loaded)
         expect(`${where} ${result.mismatch}`).toBe(`${where} null`)
         compared += result.compared
@@ -1024,5 +1028,26 @@ test('a width change on a long text places only the paragraphs near the screen',
     const info = engine.inspect()
     expect(info.placed.length).toBeGreaterThan(0)
     expect(info.placements - before).toBeLessThan(info.blockCount * 0.05)
+  })
+})
+
+test('on the map of a long text, marks far from the sentence being read are drawn and a click in a far column moves there', () => {
+  const model = bookModel(bookMarkdown(59, 30000))
+  withCanvas(model, ({ engine, flushFrame, click, paintErrors }) => {
+    engine.setSentence(40, { snap: true })
+    engine.setZoom(0)
+    for (let i = 0; i < 200; i++) flushFrame()
+    expect(engine.inMap()).toBe(true)
+    const last = model.sentenceCount - 1
+    engine.inspect().forget()
+    poisonUnplaced(model)
+    engine.setMarks([last - 3, Math.floor(last / 2)])
+    flushFrame()
+    expect(paintErrors).toEqual([])
+
+    engine.inspect().forget()
+    poisonUnplaced(model)
+    click(1000, 300)
+    expect(engine.getGlobalSentence()!).toBeGreaterThan(model.sentenceCount / 2)
   })
 })

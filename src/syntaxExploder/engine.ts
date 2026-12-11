@@ -837,16 +837,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (debug) {
       const words = visibleWords
       if (words.length > 200) {
-        ensureWords(0, Math.min(words.length, 800))
-        let minY = Infinity
-        let maxY = -Infinity
-        for (let i = 0; i < Math.min(words.length, 800); i++) {
-          const y = words[i].targetY
-          if (!Number.isFinite(y)) continue
-          if (y < minY) minY = y
-          if (y > maxY) maxY = y
-        }
-        if (minY !== Infinity && maxY !== -Infinity && maxY - minY < 2) {
+        const { lineStart, lineRow, lineCount } = layout!
+        const limit = Math.min(words.length, 800)
+        let last = 0
+        while (last + 1 < lineCount && lineStart[last + 1] < limit) last++
+        const minY = lineRow[0]
+        const maxY = lineRow[last]
+        if (maxY - minY < 2) {
           console.warn('[engine] suspiciously flat layout', { wordCount: words.length, minY, maxY })
         }
       }
