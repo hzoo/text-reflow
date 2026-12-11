@@ -54,26 +54,16 @@ function wrapBackward(words: Word[], pin: Pin, left: number, maxWidth: number, r
   return { row: lineRow, x }
 }
 
-const CLAUSE_END = /[,;:\u2014\u2013]["'\u201d\u2019)\]]*$/
-const CLAUSE_RESET = /;["'\u201d\u2019)\]]*$/
-const CLAUSE_MIN_WORDS = 3
-const CLAUSE_MAX_STEPS = 3
-
-function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin, clauses }: LayoutContext, indentShare: number): LayoutResult {
+function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin }: LayoutContext, indentShare: number): LayoutResult {
   const words = overrideWords ?? model.words
   const maxWidth = Number.isFinite(metrics.maxCols) ? metrics.maxCols : 200
   const maxIndent = Math.floor(maxWidth * indentShare)
-  const clauseStep = Math.min(Math.round(metrics.lineH), Math.floor(maxWidth * 0.08))
-  const clauseFrom = clauses ? clauses.from : -1
-  const clauseTo = clauses ? clauses.to : -1
 
   let row = 0
   let x = 0
   let indent = 0
   let maxRow = 0
-  let clauseLevel = 0
-  let clauseWords = 0
-  const pin = clauses ? null : resolvePin(words, requestedPin, maxWidth)
+  const pin = resolvePin(words, requestedPin, maxWidth)
 
   for (let i = 0; i < words.length; i++) {
     if (pin && i === pin.from) {
@@ -85,18 +75,11 @@ function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows
     const w = words[i]
     const next = words[i + 1]
     const width = widthOf(w)
-    const inClauses = i >= clauseFrom && i < clauseTo
-    if ((i === clauseFrom || i === clauseTo) && x !== 0) {
-      row++
-      x = 0
-    }
-    if (i === clauseFrom) clauseLevel = clauseWords = 0
-    const lineLeft = inClauses ? indent + clauseLevel * clauseStep : indent
-    if (x === 0) x = lineLeft
+    if (x === 0) x = indent
 
     if (x > 0 && x + width > maxWidth) {
       row++
-      x = lineLeft
+      x = indent
     }
 
     w.targetX = Math.round(x)
@@ -115,14 +98,6 @@ function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows
       row += breakRows
       x = 0
       if (!w.imageUrl) indent = indent === 0 ? maxIndent : 0
-    } else if (inClauses) {
-      clauseWords++
-      if (clauseWords >= CLAUSE_MIN_WORDS && clauseTo - 1 - i >= CLAUSE_MIN_WORDS && CLAUSE_END.test(w.text)) {
-        clauseLevel = CLAUSE_RESET.test(w.text) ? 0 : Math.min(clauseLevel + 1, CLAUSE_MAX_STEPS)
-        clauseWords = 0
-        row++
-        x = 0
-      }
     }
   }
 

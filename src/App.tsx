@@ -21,7 +21,6 @@ import {
   setViewMode,
   maxWidth$,
   fullPush$,
-  clauses$,
   fontSizing$,
   beat$,
   focusStyle$,
@@ -110,7 +109,6 @@ export function App({ engine }: AppProps) {
     // Set runtime properties
     engine.setFocusStyle(focusStyle$.value)
     engine.setFullFocusPush(fullPush$.value)
-    engine.setClauseBreaks(clauses$.value)
     engine.setMoveSpeed(moveSpeed$.value)
     engine.setPanSpeed(panSpeed$.value)
     engine.setFocusSpeed(focusSpeed$.value)

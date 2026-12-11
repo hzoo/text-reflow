@@ -20,7 +20,6 @@ import {
   panSpeed$,
   focusSpeed$,
   fullPush$,
-  clauses$,
   document$,
   globalSentence$,
   setReadingSentence,
@@ -109,7 +108,6 @@ if (isLite) {
     engine.setPanSpeed(panSpeed$.value)
     engine.setFocusSpeed(focusSpeed$.value)
     engine.setFullFocusPush(fullPush$.value)
-    engine.setClauseBreaks(clauses$.value)
   }
   engine.start(localSentence ?? undefined)
 
