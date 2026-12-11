@@ -1152,11 +1152,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     const { lineStart: lineWord, lineRow, lineCount: lines } = layout!
     if (lineCut.length < lines + 1) lineCut = new Uint8Array(lines + 1)
-    for (let l = 0; l < lines; l++) {
+    const { blockStart } = sequence.flow
+    for (let l = 0, b = 0; l < lines; l++) {
       const i = lineWord[l]
-      const w = words[i]
-      const paragraphStart = i === 0 || words[i - 1].paragraphIndex !== w.paragraphIndex
-      lineCut[l] = !paragraphStart ? 0 : sectionScale > 0 && w.baseScale === sectionScale ? 2 : 1
+      while (blockStart[b] < i) b++
+      lineCut[l] = blockStart[b] !== i ? 0 : sectionScale > 0 && words[i].baseScale === sectionScale ? 2 : 1
     }
 
     const maxColumns = Math.ceil(rows / budget) * 2 + lines
@@ -1207,8 +1207,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       let labelLine = headingLine
       let found = false
       for (; line < colStartLine[k + 1]; line++) {
+        if (lineCut[line] === 0) continue
         const first = words[lineWord[line]]
-        if (lineCut[line] === 0 || first.baseScale <= SCALE_EPS || (sectionScale > 0 && first.baseScale !== sectionScale)) continue
+        if (first.baseScale <= SCALE_EPS || (sectionScale > 0 && first.baseScale !== sectionScale)) continue
         headingLine = line
         if (!found) labelLine = line
         found = true
