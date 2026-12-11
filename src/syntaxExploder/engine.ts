@@ -289,6 +289,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let omitSentence = -1
   let shot: HTMLCanvasElement | null = null
   const THREAD_GAP_ROWS = 3
+  const PREVIEW_HEIGHT = 64
+  const PREVIEW_LINE_PX = 21
+  let hoverSentence = -1
+  let preview: { sentence: number; width: number; font: string; lines: string[]; widths: number[] } | null = null
+  let sections: { sentence: number; title: string }[] | null = null
   let mapScroll = 0
 
   function applyDPR() {
@@ -604,9 +609,22 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     wrapPin = word ? { word, x: word.targetX } : null
   }
 
+  function indexOfWord(word: Word): number {
+    const words = visibleWords
+    if (!thread) return word.tokenIndex - words[0].tokenIndex
+    let lo = 0
+    let hi = words.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (words[mid].tokenIndex < word.tokenIndex) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
   function layoutPin() {
     if (!wrapPin || visibleWords.length === 0) return undefined
-    const index = wrapPin.word.tokenIndex - visibleWords[0].tokenIndex
+    const index = indexOfWord(wrapPin.word)
     return visibleWords[index] === wrapPin.word ? { index, x: wrapPin.x } : undefined
   }
 
@@ -777,6 +795,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       internWidthTokens()
       thread = null
       threadWords = []
+      sections = null
+      preview = null
+      hoverSentence = -1
       searchHits = null
       searchText = null
       modelChanged = true
@@ -962,15 +983,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return metrics.maxCols + Math.max(64, metrics.maxCols * 0.12)
   }
 
-  function buildColumns() {
-    colCount = 0
-    const words = visibleWords
-    const rows = lastLayoutMaxRow + 1
-    const viewH = window.innerHeight - bottomReserve - 32
-    if (scope.mode !== 'full' || thread || words.length === 0) return
-    if (viewH / (rows * metrics.lineH) >= ZOOM_TEXT_MIN_PX / fontSize) return
-    const budget = Math.max(20, Math.round(Math.sqrt(rows * (columnPitch() / metrics.lineH) * (viewH / window.innerWidth))))
-
+  function sectionScaleOf(words: Word[]) {
     let sectionScale = 0
     let runnerUp = 0
     let sectionCount = 0
@@ -990,7 +1003,42 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         runnerUpCount = 1
       }
     }
-    if (sectionCount < 2) sectionScale = runnerUpCount >= 2 ? runnerUp : 0
+    return sectionCount >= 2 ? sectionScale : runnerUpCount >= 2 ? runnerUp : 0
+  }
+
+  function sectionIndexOf(sentence: number) {
+    if (!sections) {
+      sections = []
+      const words = model.words
+      const scale = sectionScaleOf(words)
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i]
+        if (w.baseScale <= SCALE_EPS || (scale > 0 && w.baseScale !== scale) || (i > 0 && words[i - 1].paragraphIndex === w.paragraphIndex)) continue
+        let title = ''
+        for (let j = i; j < words.length && words[j].paragraphIndex === w.paragraphIndex; j++) title += words[j].displayText
+        sections.push({ sentence: w.sentenceIndex, title: title.trim() })
+      }
+    }
+    let lo = -1
+    let hi = sections.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1
+      if (sections[mid].sentence <= sentence) lo = mid
+      else hi = mid - 1
+    }
+    return lo
+  }
+
+  function buildColumns() {
+    colCount = 0
+    const words = visibleWords
+    const rows = lastLayoutMaxRow + 1
+    const viewH = window.innerHeight - bottomReserve - 32
+    if (scope.mode !== 'full' || words.length === 0) return
+    if (viewH / (rows * metrics.lineH) >= ZOOM_TEXT_MIN_PX / fontSize) return
+    const budget = Math.max(20, Math.round(Math.sqrt(rows * (columnPitch() / metrics.lineH) * (viewH / window.innerWidth))))
+
+    const sectionScale = sectionScaleOf(words)
 
     if (lineWord.length < rows + 1) {
       lineWord = new Int32Array(rows + 1)
@@ -1097,7 +1145,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const sentence = hoveredSentenceGlobal()
     const word = sentence === null ? undefined : model.wordsBySentence[sentence]?.[0]
     if (!word || colCount === 0) return 0
-    const index = word.tokenIndex - visibleWords[0].tokenIndex
+    const index = indexOfWord(word)
     let lo = 0
     let hi = colCount - 1
     while (lo < hi) {
@@ -1142,7 +1190,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function columnDy(k: number) {
     const rowAtPivot = (pivotY() - animPadY - animPanY) / metrics.lineH
-    return -(columnFold(k) * (colStartRow[k] - anchorRow) + foldCentre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow))) * metrics.lineH
+    return -(columnFold(k) * (colStartRow[k] - anchorRow) + foldCentre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow))) * metrics.lineH + foldCentre * PREVIEW_HEIGHT / 2 / animZoom
   }
 
   function columnAt(x: number) {
@@ -1286,8 +1334,57 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const height = Math.max(size * 2, (bounds.maxRow - bounds.minRow + 1) * lineH)
       ctx.fillStyle = theme.link
       ctx.fillRect(animPadX + columnDx(k) - size * 3, animPadY + animPanY + columnDy(k) + (bounds.minRow + bounds.maxRow + 1) / 2 * lineH - height / 2, size, height)
+      if (hoverSentence >= 0 && hoverSentence !== focused && hoverCol >= 0) {
+        const over = getSentenceRowBounds(hoverSentence)
+        const overHeight = Math.max(size * 2, (over.maxRow - over.minRow + 1) * lineH)
+        ctx.globalAlpha = 0.45
+        ctx.fillRect(animPadX + columnDx(hoverCol) - size * 3, animPadY + animPanY + columnDy(hoverCol) + (over.minRow + over.maxRow + 1) / 2 * lineH - overHeight / 2, size, overHeight)
+        ctx.globalAlpha = 1
+      }
       ctx.fillStyle = theme.text
     }
+  }
+
+  function drawPreview(amount: number) {
+    const focused = hoveredSentenceGlobal()
+    const sentence = hoverSentence >= 0 ? hoverSentence : focused
+    if (sentence === null || amount <= 0) return
+    const width = Math.min(760, window.innerWidth - 176)
+    const font = `15px ${fontFamily}`
+    ctx.font = font
+    if (!preview || preview.sentence !== sentence || preview.width !== width || preview.font !== font) {
+      const lines: string[] = []
+      const widths: number[] = []
+      let line = ''
+      for (const w of model.wordsBySentence[sentence] ?? []) {
+        if (w.imageUrl) continue
+        const next = line + w.displayText + (w.spaceAfter && !w.displayText.endsWith(' ') ? ' ' : '')
+        if (line && ctx.measureText(next.trimEnd()).width > width) {
+          if (lines.length === 1) {
+            let cut = line.trimEnd()
+            while (cut.includes(' ') && ctx.measureText(cut + ' …').width > width) cut = cut.slice(0, cut.lastIndexOf(' '))
+            line = cut + ' …'
+            break
+          }
+          lines.push(line.trimEnd())
+          line = w.displayText + (w.spaceAfter && !w.displayText.endsWith(' ') ? ' ' : '')
+        } else {
+          line = next
+        }
+      }
+      if (line.trim()) lines.push(line.trimEnd())
+      for (const text of lines) widths.push(ctx.measureText(text).width)
+      preview = { sentence, width, font, lines, widths }
+    }
+    const top = 14 + (2 - preview.lines.length) * PREVIEW_LINE_PX / 2
+    const widest = Math.max(0, ...preview.widths)
+    ctx.clearRect((window.innerWidth - widest) / 2 - 16, 8, widest + 32, PREVIEW_HEIGHT - 12)
+    ctx.globalAlpha = amount * (sentence === focused ? 1 : 0.7)
+    for (let i = 0; i < preview.lines.length; i++) {
+      ctx.fillText(preview.lines[i], (window.innerWidth - preview.widths[i]) / 2, top + i * PREVIEW_LINE_PX + 3)
+    }
+    ctx.globalAlpha = 1
+    ctx.font = fontString
   }
 
   function fitLabel(run: number) {
@@ -1352,7 +1449,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const viewH = window.innerHeight - bottomReserve - 32
     const fit = colCount < 2
       ? viewH / ((lastLayoutMaxRow + 1) * metrics.lineH)
-      : 0.94 * Math.min((viewH - 24) / (colMaxRows * metrics.lineH), window.innerWidth / (colX[colCount - 1] + metrics.maxCols))
+      : 0.94 * Math.min((viewH - 24 - PREVIEW_HEIGHT) / (colMaxRows * metrics.lineH), window.innerWidth / (colX[colCount - 1] + metrics.maxCols))
     return Math.min(1, Math.max(fit, (colCount < 2 ? ZOOM_MIN_LINE_PX : ZOOM_MIN_MAP_LINE_PX) / metrics.lineH))
   }
 
@@ -1446,15 +1543,26 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function drawThreadRules(words: Word[], start: number, end: number, alpha: number) {
     const lineH = metrics.lineH
     const thickness = Math.max(1, 1 / animZoom)
-    ctx.globalAlpha = 0.3 * alpha
-    for (let i = Math.max(1, start); i < end; i++) {
+    let labelled = false
+    for (let i = start; i < end; i++) {
       const w = words[i]
-      const before = words[i - 1]
-      const skipped = w.sentenceIndex - before.sentenceIndex - 1
-      if (skipped <= 0) continue
-      const y = animPadY + animPanY + (before.animY + 1 + w.animY) / 2 * lineH + (before.focusDy + w.focusDy) / 2
-      ctx.fillRect(animPadX, Math.round(y), Math.min(metrics.maxCols, 10 + 12 * Math.log2(1 + skipped)), thickness)
+      const before = i > 0 ? words[i - 1] : null
+      if (before && before.sentenceIndex === w.sentenceIndex) continue
+      const skipped = before ? w.sentenceIndex - before.sentenceIndex - 1 : 0
+      const section = sectionIndexOf(w.sentenceIndex)
+      const entered = section >= 0 && (!before || sectionIndexOf(before.sentenceIndex) !== section)
+      if (skipped <= 0 && !entered) continue
+      const y = animPadY + animPanY + (before ? (before.animY + 1 + w.animY) / 2 * lineH + (before.focusDy + w.focusDy) / 2 : (w.animY - 1.5) * lineH + w.focusDy)
+      const length = skipped > 0 ? Math.min(metrics.maxCols, 10 + 12 * Math.log2(1 + skipped)) : 0
+      ctx.globalAlpha = 0.3 * alpha
+      if (length > 0) ctx.fillRect(animPadX, Math.round(y), length, thickness)
+      if (!entered) continue
+      if (!labelled) ctx.font = `11px ${fontFamily}`
+      labelled = true
+      ctx.globalAlpha = 0.55 * alpha
+      ctx.fillText(sections![section].title, animPadX + (length > 0 ? length + 10 : 0), Math.round(y) - 6)
     }
+    if (labelled) ctx.font = fontString
     ctx.globalAlpha = 1
   }
 
@@ -1816,8 +1924,18 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const onPointerMove = (e: MouseEvent) => {
     canvas.style.cursor = fold > 0 || linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
     const over = fold > 0 ? columnAt(window.innerWidth / 2 + (e.offsetX - window.innerWidth / 2) / animZoom - animPadX) : -1
-    if (over === hoverCol) return
+    const local = animZoom < 1 && fontSize * animZoom < ZOOM_TEXT_FULL_PX ? sentenceAt(e.offsetX, e.offsetY) : null
+    const sentence = local === null || local < 0 ? -1 : thread ? thread[local] : sentenceOffset + local
+    if (over === hoverCol && sentence === hoverSentence) return
     hoverCol = over
+    hoverSentence = sentence
+    invalidate()
+  }
+
+  const onPointerLeave = () => {
+    if (hoverCol < 0 && hoverSentence < 0) return
+    hoverCol = -1
+    hoverSentence = -1
     invalidate()
   }
 
@@ -1830,6 +1948,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   canvas.addEventListener('click', onClick)
   canvas.addEventListener('mousemove', onPointerMove)
+  canvas.addEventListener('mouseleave', onPointerLeave)
   window.addEventListener('resize', onResize)
   if (colorSchemeQuery) {
     colorSchemeQuery.addEventListener('change', handleColorSchemeChange)
@@ -1876,6 +1995,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       drawColumns(hoveredGlobal)
       ctx.restore()
       drawColumnLabels()
+      drawPreview(1 - textAlpha)
     } else {
       if (textAlpha < 1) drawLineBars(words, start, end, hoveredGlobal, (1 - textAlpha) * enter)
 
@@ -1904,8 +2024,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         ctx.globalAlpha = 1
       }
       drawSearchHits(words, start, end, textAlpha)
-      if (thread) drawThreadRules(words, start, end, enter)
+      if (thread && textAlpha > 0) drawThreadRules(words, start, end, enter * textAlpha)
       ctx.restore()
+      if (textAlpha < 1) drawPreview(1 - textAlpha)
     }
 
     if (enter < 1 && shot) {
@@ -1970,6 +2091,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const step = computeNextIndex(hoveredSentence, sentenceCountInScope)
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
+    hoverSentence = -1
     if (hoveredSentence > 0) updatePanForSentence()
     notifyStateChange()
     invalidate()
@@ -1981,6 +2103,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const step = computePrevIndex(hoveredSentence, sentenceCountInScope)
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
+    hoverSentence = -1
     if (hoveredSentence < sentenceCountInScope - 1) updatePanForSentence()
     notifyStateChange()
     invalidate()
@@ -1993,6 +2116,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function setSentence(index: number | null, opts: { snap?: boolean } = {}) {
     freeScrollUntil = 0
+    hoverSentence = -1
     hoveredSentence = clampIndex(index, sentenceCountInScope)
     updatePanForSentence()
     if (opts.snap) {
@@ -2025,6 +2149,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     rafId = 0
     canvas.removeEventListener('click', onClick)
     canvas.removeEventListener('mousemove', onPointerMove)
+    canvas.removeEventListener('mouseleave', onPointerLeave)
     window.removeEventListener('resize', onResize)
     if (colorSchemeQuery) {
       colorSchemeQuery.removeEventListener('change', handleColorSchemeChange)

@@ -256,7 +256,7 @@ test('the overview shrinks a long document to bars and a click there moves the f
     engine.setFocusStyle('gray')
     flushFrame()
     expect(scales.at(-1)).toBeLessThan(0.3)
-    expect(drawnText).toHaveLength(0)
+    expect(drawnText.map(entry => entry.text)).toEqual(['Sentence number 0 sits on its own line.'])
     expect(bars.length).toBeGreaterThan(100)
 
     click(512, 590)
@@ -709,5 +709,43 @@ test('gathering a search keeps only the matching sentences in book order, leaves
     engine.setFocusStyle('highlight')
     flushFrame()
     expect(drawnText.some(entry => entry.text.trim() === 'Plain')).toBe(true)
+  })
+})
+
+test('zoomed out, the sentence being read stays readable in one place at the top', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, drawnText }) => {
+    focusSentence(40)
+    flushFrame()
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const shown = drawnText.filter(entry => entry.y < 60 && !entry.text.startsWith('Part'))
+    expect(shown.map(entry => entry.text).join(' ')).toContain('came over the hill')
+    expect(shown.every(entry => entry.alpha === 1)).toBe(true)
+  })
+})
+
+test('a gathered thread names the chapter each time it enters a new one, and still becomes a map when zoomed out', () => {
+  const source = chapters(30, 12)
+  withCanvas(source, ({ engine, flushFrame, drawnText, screenBars }) => {
+    const hits = engine.setSearch('Fog')
+    engine.setThread(hits)
+    for (let i = 0; i < 80; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const names = drawnText.filter(entry => entry.text.startsWith('Part ')).map(entry => entry.text)
+    expect(names[0]).toBe('Part a0')
+    expect(new Set(names).size).toBe(names.length)
+
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    screenBars.length = 0
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    expect(new Set(screenBars.map(bar => Math.round(bar.x / 20))).size).toBeGreaterThan(3)
+    expect(Math.max(...screenBars.map(bar => bar.y + bar.height))).toBeLessThanOrEqual(600)
   })
 })
