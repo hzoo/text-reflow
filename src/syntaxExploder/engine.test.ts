@@ -775,3 +775,51 @@ test('unfolding a thread puts every word back where it was, and still does after
     expect(place()).toBe(before)
   })
 })
+
+test('each marked sentence gets one tick in the left margin at reading size, as bars, and on the map, at least three pixels on screen', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, screenBars, drawnText }) => {
+    focusSentence(40)
+    flushFrame()
+    const ticks = (marks: number[]) => {
+      engine.setMarks([])
+      screenBars.length = 0
+      flushFrame()
+      const plain = new Set(screenBars.map(bar => `${bar.x},${bar.y},${bar.width},${bar.height}`))
+      engine.setMarks(marks)
+      screenBars.length = 0
+      drawnText.length = 0
+      flushFrame()
+      return screenBars.filter(bar => !plain.has(`${bar.x},${bar.y},${bar.width},${bar.height}`))
+    }
+
+    const reading = ticks([41, 39, 99999])
+    expect(reading).toHaveLength(2)
+    const textLeft = Math.min(...drawnText.filter(entry => entry.text.trim() === 'came').map(entry => entry.x))
+    for (const tick of reading) {
+      expect(tick.x + tick.width).toBeLessThan(textLeft)
+      expect(tick.width).toBeCloseTo(3, 5)
+      expect(tick.height).toBeGreaterThan(tick.width)
+    }
+    expect(reading[0].y).toBeLessThan(reading[1].y)
+
+    engine.setZoom(0.2)
+    for (let i = 0; i < 300; i++) flushFrame()
+    const bars = ticks([39, 41, 44])
+    expect(bars).toHaveLength(3)
+    for (const tick of bars) expect(Math.min(tick.width, tick.height)).toBeGreaterThanOrEqual(3 - 1e-6)
+
+    engine.setZoom(0)
+    for (let i = 0; i < 300; i++) flushFrame()
+    expect(engine.inMap()).toBe(true)
+    const map = ticks([39, 41, engine.getModel().sentenceCount - 20])
+    expect(map).toHaveLength(3)
+    for (const tick of map) expect(Math.min(tick.width, tick.height)).toBeGreaterThanOrEqual(3 - 1e-6)
+    expect(Math.abs(map[2].x - map[0].x)).toBeGreaterThan(100)
+
+    engine.setZoom(1)
+    for (let i = 0; i < 300; i++) flushFrame()
+    engine.setThread([39, 44, 50])
+    for (let i = 0; i < 80; i++) flushFrame()
+    expect(ticks([39, 41, 50])).toHaveLength(2)
+  })
+})

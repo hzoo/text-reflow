@@ -306,3 +306,69 @@ test('a newer file supersedes a URL load and keeps the Markdown source intact', 
   expect(library.activeEntry$.value?.content).toBe(content)
   expect(state.document$.value.words[0]?.text).toBe('#')
 })
+
+test('marks stay sorted with their article, are saved, and survive only where the text still has that sentence', () => {
+  const short = library.addEntry({ content: 'Only one. And two.', isMarkdown: false })
+  const long = library.addEntry({ content: 'First sentence. Second sentence. Third sentence. Fourth sentence.', isMarkdown: false })
+  state.setReadingSentence(3)
+  state.toggleMark()
+  state.setReadingSentence(1)
+  state.toggleMark()
+  expect(state.marks$.value).toEqual([1, 3])
+  state.toggleMark()
+  expect(state.marks$.value).toEqual([3])
+  state.toggleMark()
+
+  library.setActive(short.id)
+  expect(state.marks$.value).toEqual([])
+  state.setReadingSentence(1)
+  state.toggleMark()
+  state.flushPrefs()
+  const saved = JSON.parse(items.get(state.PREFS_KEY) ?? '{}')
+  expect(saved.marks[short.id]).toEqual([1])
+  expect(saved.marks[long.id]).toEqual([1, 3])
+
+  library.setActive(long.id)
+  expect(state.marks$.value).toEqual([1, 3])
+  expect(state.cleanMarks([7, 2, 2, -1, 1.5, 'x', 9], 8)).toEqual([2, 7])
+  expect(state.cleanMarks(Array.from({ length: 6000 }, (_, i) => i))).toHaveLength(state.MAX_MARKS)
+})
+
+test('G gathers the search matches when there are any, otherwise the marks, and a marks thread keeps its list until unfolded', () => {
+  library.addEntry({ content: 'First sentence. Second sentence. Third sentence. Fourth sentence.', isMarkdown: false })
+  state.toggleThread()
+  expect(state.thread$.value).toEqual({ of: 'none' })
+
+  state.setReadingSentence(2)
+  state.toggleMark()
+  state.setReadingSentence(0)
+  state.toggleMark()
+  expect(state.stepTargets()).toEqual([0, 2])
+  state.toggleThread()
+  expect(state.thread$.value).toEqual({ of: 'marks', sentences: [0, 2] })
+  state.toggleMark()
+  expect(state.thread$.value).toEqual({ of: 'marks', sentences: [0, 2] })
+  state.toggleThread()
+  state.toggleThread()
+  expect(state.thread$.value).toEqual({ of: 'marks', sentences: [2] })
+  state.unfoldThread()
+
+  state.searchHits$.value = [1, 3]
+  expect(state.stepTargets()).toEqual([1, 3])
+  state.toggleThread()
+  expect(state.thread$.value).toEqual({ of: 'search' })
+  state.unfoldThread()
+  state.searchHits$.value = []
+})
+
+test('copying a sentence gives its words as plain text without its pictures', () => {
+  library.addEntry({ content: 'Leading words. See *the* hill, here.', isMarkdown: true })
+  state.setReadingSentence(1)
+  expect(state.readingSentenceText()).toBe('See the hill, here.')
+  expect(state.sentenceText([
+    { displayText: 'One ', spaceAfter: true, imageUrl: null },
+    { displayText: 'picture', spaceAfter: true, imageUrl: 'https://example.com/a.png' },
+    { displayText: 'two', spaceAfter: true, imageUrl: null },
+    { displayText: '.', spaceAfter: false, imageUrl: null },
+  ])).toBe('One two .')
+})

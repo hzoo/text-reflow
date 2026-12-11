@@ -1,3 +1,5 @@
+import { copied$ } from '../state/signals'
+
 interface CenterIndicatorProps {
   atEnd: boolean
   current: number
@@ -5,6 +7,7 @@ interface CenterIndicatorProps {
 }
 
 export function CenterIndicator({ atEnd, current, total }: CenterIndicatorProps) {
+  const copied = copied$.value
   const displayText = atEnd ? `${current} / ${total} ✓` : `${current} / ${total}`
 
   return (
@@ -29,14 +32,15 @@ export function CenterIndicator({ atEnd, current, total }: CenterIndicatorProps)
         <div class="text-[10px] text-hint sm:hidden">↑↓</div>
         <div
           class={`
-            py-1 px-3
+            relative py-1 px-3
             bg-hud-bg border border-hud-border rounded-full
             text-[11px] text-accent tabular-nums
             backdrop-blur-xl shadow-hud
             ${atEnd ? 'bg-btn-hover' : ''}
           `}
         >
-          {displayText}
+          <span class={copied ? 'invisible' : ''}>{displayText}</span>
+          {copied && <span class="absolute inset-0 flex items-center justify-center whitespace-nowrap">copied</span>}
         </div>
       </div>
     </div>

@@ -259,6 +259,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const paragraphShow = new Map<number, number>()
   let searchHits: Int32Array | null = null
   let searchText: string[] | null = null
+  let marks = new Int32Array(0)
   let onJump: ((fromGlobalSentence: number) => void) | null = null
   let onZoom: ((zoomedOut: boolean) => void) | null = null
   let reportedZoomedOut = false
@@ -1326,6 +1327,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (blocks > 0) drawColumnBlocks(k, focused, flight * blocks * enter)
       if (blocks < 1) drawLineBars(words, from, to, focused, flight * (1 - blocks) * enter, true)
       drawSearchHits(words, from, to, 0, true)
+      drawMarks(words, from, to, true)
       ctx.restore()
     }
 
@@ -1537,6 +1539,33 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         const y = originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2
         ctx.fillRect(animPadX + (settled ? w.targetX : w.animX) - 2, y, width + 4, height)
       }
+    }
+    ctx.globalAlpha = 1
+    ctx.fillStyle = theme.text
+  }
+
+  function setMarks(sentences: readonly number[]) {
+    marks = Int32Array.from(sentences).sort()
+    invalidate()
+  }
+
+  function drawMarks(words: Word[], start: number, end: number, settled = false) {
+    if (marks.length === 0 || start >= end) return
+    const firstToken = words[start].tokenIndex
+    const lastToken = words[end - 1].tokenIndex
+    const lineH = metrics.lineH
+    const width = Math.max(3, 3 / animZoom)
+    const height = Math.max(width, lineH * 0.7)
+    const x = animPadX - Math.max(13, width + 2 / animZoom)
+    const originY = animPadY + animPanY
+    ctx.fillStyle = theme.highlight
+    for (let m = threadIndexFrom(words[start].sentenceIndex, marks); m < marks.length; m++) {
+      const w = model.wordsBySentence[marks[m]]?.[0]
+      if (!w || w.tokenIndex < firstToken) continue
+      if (w.tokenIndex > lastToken) break
+      if ((thread && localOf(w.sentenceIndex) < 0) || hiddenByIsolate(w) || w.sentenceIndex === omitSentence) continue
+      ctx.globalAlpha = w.sentenceIndex === enterAnchor ? 1 : enter
+      ctx.fillRect(x, originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2, width, height)
     }
     ctx.globalAlpha = 1
     ctx.fillStyle = theme.text
@@ -2058,6 +2087,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         ctx.globalAlpha = 1
       }
       drawSearchHits(words, start, end, textAlpha)
+      drawMarks(words, start, end)
       if (thread && textAlpha > 0) drawThreadRules(words, start, end, enter * textAlpha)
       ctx.restore()
       if (textAlpha < 1) drawPreview(1 - textAlpha)
@@ -2219,6 +2249,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
     setIsolate,
     setThread,
+    setMarks,
     inThread: () => thread !== null,
     goToGlobal,
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },

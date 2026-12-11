@@ -6,8 +6,13 @@ import {
   fontSize$,
   setManualFontSize,
   searchOpen$,
-  searchHits$,
   thread$,
+  toggleThread,
+  unfoldThread,
+  toggleMark,
+  stepTargets,
+  readingSentenceText,
+  flashCopied,
   document$,
   openSearch,
 } from '../state/signals'
@@ -109,8 +114,13 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (key === '[') deps.jumpHeading(engine, -1)
         else if (e.key === 'Backspace') deps.jumpBack(engine)
         else if (key === '/') { e.preventDefault(); openSearch() }
-        else if (key === 'n' && searchHits$.peek().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
-        else if (key === 'g' && searchHits$.peek().length > 0) thread$.value = !thread$.peek()
+        else if (key === 'n' && stepTargets().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
+        else if (key === 'g') toggleThread()
+        else if (key === 'x') toggleMark()
+        else if (key === 'c') {
+          const text = readingSentenceText()
+          if (text) Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(flashCopied, () => {})
+        }
         else if (key === 'f') engine.cycleFocusStyle()
         else if (key === 'v') deps.toggleViewMode()
         else if (key === 'r' || e.key === 'Home') deps.restartReading(engine)
@@ -126,7 +136,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         }
         else if (e.key === 'Escape') {
           if (controlsOpen$.value) controlsOpen$.value = false
-          else if (thread$.value) thread$.value = false
+          else if (thread$.value.of !== 'none') unfoldThread()
           else if (searchOpen$.value) searchOpen$.value = false
           else engine.setZoom(1)
         }
@@ -261,6 +271,20 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       controlsOpen$.value = false
     }
 
+    const handleCopy = (e: ClipboardEvent) => {
+      const active = document.activeElement as HTMLElement | null
+      if (active) {
+        const tag = active.tagName
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || active.isContentEditable) return
+      }
+      if (!e.clipboardData || document.getSelection()?.isCollapsed === false) return
+      const text = readingSentenceText()
+      if (!text) return
+      e.clipboardData.setData('text/plain', text)
+      e.preventDefault()
+      flashCopied()
+    }
+
     // --- Paste ---
     const handlePaste = (e: ClipboardEvent) => {
       if (controlsOpen$.value) return
@@ -306,6 +330,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
     window.addEventListener('wheel', handleWheel, { passive: false })
     window.addEventListener('gesturestart', handleGestureStart)
     window.addEventListener('gesturechange', handleGestureChange)
+    document.addEventListener('copy', handleCopy)
     document.addEventListener('paste', handlePaste)
     document.addEventListener('dragover', handleDragOver)
     document.addEventListener('dragleave', handleDragLeave)
@@ -321,6 +346,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       window.removeEventListener('wheel', handleWheel)
       window.removeEventListener('gesturestart', handleGestureStart)
     window.removeEventListener('gesturechange', handleGestureChange)
+    document.removeEventListener('copy', handleCopy)
     document.removeEventListener('paste', handlePaste)
       document.removeEventListener('dragover', handleDragOver)
       document.removeEventListener('dragleave', handleDragLeave)

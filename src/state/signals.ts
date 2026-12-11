@@ -31,6 +31,7 @@ type ReflowPrefs = {
   autoFont?: boolean
   width?: number
   positions: Record<string, number>
+  marks: Record<string, readonly number[]>
   liteMode: boolean
   liteVariant: 'scroll' | 'poster'
   liteFitUnit: 'sentence' | 'paragraph'
@@ -49,8 +50,28 @@ export const MOTION_PRESETS: Record<MotionPreset, { move: number; pan: number; f
 const DEFAULT_PREFS: ReflowPrefs = {
   beat: 'reader', focusStyle: 'gray', viewMode: 'full',
   fullPush: false, moveSpeed: 1.8, panSpeed: 1.8, focusSpeed: 1.8, fontSize: 24,
-  positions: {}, liteMode: true, liteVariant: 'poster', liteFitUnit: 'sentence', litePosterAlign: 'center',
+  positions: {}, marks: {}, liteMode: true, liteVariant: 'poster', liteFitUnit: 'sentence', litePosterAlign: 'center',
   motionPreset: 'snappy',
+}
+
+export const MAX_MARKS = 5000
+
+export function cleanMarks(value: unknown, sentenceCount = Infinity): number[] {
+  if (!Array.isArray(value)) return []
+  const kept = value.filter((index): index is number => typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index < sentenceCount)
+  return [...new Set(kept)].sort((a, b) => a - b).slice(0, MAX_MARKS)
+}
+
+export function withMarkToggled(marks: readonly number[], sentence: number): readonly number[] {
+  if (marks.includes(sentence)) return marks.filter(mark => mark !== sentence)
+  if (marks.length >= MAX_MARKS) return marks
+  return [...marks, sentence].sort((a, b) => a - b)
+}
+
+export function sentenceText(words: readonly { displayText: string; spaceAfter: boolean; imageUrl: string | null }[] | undefined): string {
+  let text = ''
+  for (const word of words ?? []) if (!word.imageUrl) text += word.displayText.trimEnd() + (word.spaceAfter ? ' ' : '')
+  return text.trim()
 }
 
 const BEATS: BeatId[] = ['reader', 'ladder']
@@ -78,6 +99,9 @@ function loadPrefs(): Partial<ReflowPrefs> {
       out.positions = Object.fromEntries(Object.entries(obj.positions).filter(
         ([, index]) => typeof index === 'number' && Number.isSafeInteger(index) && index >= 0,
       )) as Record<string, number>
+    }
+    if (obj.marks && typeof obj.marks === 'object' && !Array.isArray(obj.marks)) {
+      out.marks = Object.fromEntries(Object.entries(obj.marks).map(([id, list]) => [id, cleanMarks(list)] as const).filter(([, list]) => list.length > 0))
     }
     if (typeof obj.liteMode === 'boolean') out.liteMode = obj.liteMode
     if (obj.liteVariant === 'scroll' || obj.liteVariant === 'poster') out.liteVariant = obj.liteVariant
@@ -167,7 +191,17 @@ export function openSearch() {
 export const zoomedOut$ = signal(false)
 export const searchQuery$ = signal('')
 export const searchHits$ = signal<number[]>([])
-export const thread$ = signal(false)
+export type Thread = { of: 'none' } | { of: 'search' } | { of: 'marks'; sentences: readonly number[] }
+const NO_THREAD: Thread = { of: 'none' }
+const SEARCH_THREAD: Thread = { of: 'search' }
+export const thread$ = signal<Thread>(NO_THREAD)
+export const copied$ = signal(false)
+let copiedTimer: ReturnType<typeof setTimeout> | undefined
+export function flashCopied() {
+  copied$.value = true
+  clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => { copied$.value = false }, 900)
+}
 export const layoutVersion$ = signal(0) // Bumped on layout for debug panel refresh
 
 const savedPositions = new Map(Object.entries(prefs.positions))
@@ -190,6 +224,43 @@ export const document$ = computed(() => {
   void activeEntry$.value
   return parseDocument(baseParagraphs$.value, markdownMode$.value)
 })
+
+const NO_MARKS: readonly number[] = []
+const savedMarks$ = signal<Record<string, readonly number[]>>(prefs.marks)
+export const marks$ = computed(() => {
+  const id = activeEntry$.value?.id
+  const saved = id ? savedMarks$.value[id] : undefined
+  if (!saved || saved.length === 0) return NO_MARKS
+  const count = document$.value.sentenceCount
+  return saved[saved.length - 1] < count ? saved : cleanMarks(saved, count)
+})
+
+export function toggleMark() {
+  const id = activeEntry$.peek()?.id
+  const sentence = globalSentence$.peek()
+  if (!id || sentence === null) return
+  savedMarks$.value = { ...savedMarks$.peek(), [id]: withMarkToggled(marks$.peek(), sentence) }
+}
+
+export function unfoldThread() {
+  thread$.value = NO_THREAD
+}
+
+export function toggleThread() {
+  if (thread$.peek().of !== 'none') thread$.value = NO_THREAD
+  else if (searchHits$.peek().length > 0) thread$.value = SEARCH_THREAD
+  else if (marks$.peek().length > 0) thread$.value = { of: 'marks', sentences: marks$.peek() }
+}
+
+export function stepTargets(): readonly number[] {
+  const hits = searchHits$.peek()
+  return hits.length > 0 ? hits : marks$.peek()
+}
+
+export function readingSentenceText(): string {
+  const sentence = globalSentence$.peek()
+  return sentence === null ? '' : sentenceText(document$.peek().wordsBySentence[sentence])
+}
 
 export const sentenceCounts$ = computed(() => document$.value.sentenceCounts)
 export type Heading = { sentence: number; text: string; level: number }
@@ -253,6 +324,13 @@ effect(() => {
   for (const id of savedPositions.keys()) {
     if (!positions.has(id)) savedPositions.delete(id)
   }
+  const activeId = activeEntry$.value?.id
+  const activeMarks = marks$.value
+  const marks: Record<string, readonly number[]> = {}
+  for (const entry of library$.value) {
+    const list = entry.id === activeId ? activeMarks : savedMarks$.value[entry.id]
+    if (list && list.length > 0) marks[entry.id] = list
+  }
   const current: ReflowPrefs = {
     beat: beat$.value,
     focusStyle: focusStyle$.value,
@@ -265,6 +343,7 @@ effect(() => {
     autoFont: fontSizing$.value.kind === 'auto',
     ...(chosenWidth$.value === null ? {} : { width: chosenWidth$.value }),
     positions: Object.fromEntries(positions),
+    marks,
     liteMode: liteMode$.value,
     liteVariant: liteVariant$.value,
     liteFitUnit: liteFitUnit$.value,

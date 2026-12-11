@@ -397,6 +397,8 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       [']  [', 'Next or previous heading'],
       ['Click', 'Read from that sentence'],
       ['Backspace', 'Back to where you were'],
+      ['X', 'Mark this sentence'],
+      ['C', 'Copy this sentence'],
       ['R  E', 'Start or end of the text'],
     ],
   },
@@ -404,9 +406,9 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
     title: 'Find',
     rows: [
       ['/  ⌘F', 'Find in the text'],
-      ['Enter  N', 'Next match'],
-      ['⇧Enter  ⇧N', 'Previous match'],
-      ['G', 'Gather the sentences that match, Esc to unfold'],
+      ['Enter  N', 'Next match, or next mark'],
+      ['⇧Enter  ⇧N', 'Previous match, or previous mark'],
+      ['G', 'Gather the matches, or your marks; Esc to unfold'],
     ],
   },
   {

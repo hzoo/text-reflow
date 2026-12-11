@@ -46,6 +46,9 @@ import {
   searchQuery$,
   searchHits$,
   thread$,
+  unfoldThread,
+  marks$,
+  stepTargets,
 } from './state/signals'
 import { useEngineInput } from './hooks/useEngineInput'
 import { activeEntry$ } from './state/library'
@@ -142,16 +145,21 @@ export function App({ engine }: AppProps) {
   })
 
   useSignalEffect(() => {
+    const thread = thread$.value
     const hits = searchHits$.value
-    if (thread$.value && hits.length === 0) thread$.value = false
-    else engineRef.current.setThread(thread$.value ? hits : null)
+    if (thread.of === 'search' && hits.length === 0) unfoldThread()
+    else engineRef.current.setThread(thread.of === 'search' ? hits : thread.of === 'marks' ? thread.sentences : null)
+  })
+
+  useSignalEffect(() => {
+    engineRef.current.setMarks(marks$.value)
   })
 
   useSignalEffect(() => {
     engineRef.current.onJump = rememberPlace
     engineRef.current.onZoom = zoomedOut => { zoomedOut$.value = zoomedOut }
     void document$.value
-    thread$.value = false
+    unfoldThread()
     jumpStack.length = 0
   })
 
@@ -321,7 +329,7 @@ function jumpHeading(engine: Engine, direction: -1 | 1) {
 }
 
 function stepSearch(engine: Engine, direction: -1 | 1) {
-  const hits = searchHits$.peek()
+  const hits = stepTargets()
   if (hits.length === 0) return
   const from = globalSentence$.peek() ?? -1
   const target = direction === 1

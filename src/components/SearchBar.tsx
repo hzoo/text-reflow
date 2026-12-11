@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks'
-import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, thread$ } from '../state/signals'
+import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, thread$, toggleThread } from '../state/signals'
 
 export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
   const input = useRef<HTMLInputElement>(null)
@@ -16,6 +16,7 @@ export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
   if (!open) return null
 
   const hits = searchHits$.value
+  const gathered = thread$.value.of !== 'none'
   const here = globalSentence$.value ?? -1
   const position = hits.indexOf(here)
   const count = searchQuery$.value.trim() === ''
@@ -50,10 +51,10 @@ export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
       {hits.length > 0 && (
         <button
           type="button"
-          class={`text-[11px] whitespace-nowrap cursor-pointer ${thread$.value ? 'text-accent' : 'text-hint hover:text-accent'}`}
-          onClick={() => { thread$.value = !thread$.value }}
+          class={`text-[11px] whitespace-nowrap cursor-pointer ${gathered ? 'text-accent' : 'text-hint hover:text-accent'}`}
+          onClick={toggleThread}
         >
-          {thread$.value ? 'unfold' : 'gather'}
+          {gathered ? 'unfold' : 'gather'}
         </button>
       )}
       <span class="text-[10px] text-hint whitespace-nowrap max-sm:hidden">↵ next · esc, then N or G</span>
