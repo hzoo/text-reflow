@@ -1,26 +1,3 @@
-interface ReadIndicatorProps {
-  text: string
-}
-
-export function ReadIndicator({ text }: ReadIndicatorProps) {
-  if (!text) return null
-
-  return (
-    <div
-      class="
-        fixed top-4 left-4 z-10
-        py-1.5 px-3
-        bg-hud-bg border border-hud-border rounded-lg
-        text-[11px] font-medium text-accent
-        backdrop-blur-xl shadow-hud
-        max-sm:top-2.5 max-sm:left-2.5 max-sm:text-[10px] max-sm:py-1 max-sm:px-2
-      "
-    >
-      {text}
-    </div>
-  )
-}
-
 interface CenterIndicatorProps {
   atEnd: boolean
   current: number

@@ -218,7 +218,7 @@ export function App({ engine }: AppProps) {
       <SectionSpine onPick={(sentence) => jumpTo(engineRef.current, sentence)} />
       <SearchBar onStep={(direction) => stepSearch(engineRef.current, direction)} />
       <ControlPanel />
-      {debug$.value && <DebugPanel active data={debugData.value} />}
+      {debug$.value && <DebugPanel data={debugData.value} />}
       <PasteToast />
     </>
   )

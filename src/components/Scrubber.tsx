@@ -7,10 +7,9 @@ interface ScrubberProps {
   value: number
   defaultValue: number
   onChange: (v: number) => void
-  class?: string
 }
 
-export function Scrubber({ min, max, step, value, defaultValue, onChange, class: className = '' }: ScrubberProps) {
+export function Scrubber({ min, max, step, value, defaultValue, onChange }: ScrubberProps) {
   const { onPointerDown, active } = useScrubber({
     min,
     max,
@@ -29,7 +28,6 @@ export function Scrubber({ min, max, step, value, defaultValue, onChange, class:
         group flex items-center gap-2.5 h-8 px-3 rounded-full
         bg-btn-bg/60 hover:bg-btn-bg/90 cursor-ew-resize select-none touch-none transition-all
         ${active ? 'bg-btn-bg shadow-md scale-105' : ''}
-        ${className}
       `}
     >
       <span class={`

@@ -1,16 +1,17 @@
 import { useEffect, useRef } from 'preact/hooks'
-import { globalSentence$, searchHits$, searchOpen$, searchQuery$ } from '../state/signals'
+import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$ } from '../state/signals'
 
 export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
   const input = useRef<HTMLInputElement>(null)
   const open = searchOpen$.value
+  const focusRequest = searchFocus$.value
 
   useEffect(() => {
     if (open) {
       input.current?.focus()
       input.current?.select()
     }
-  }, [open])
+  }, [open, focusRequest])
 
   if (!open) return null
 
@@ -37,12 +38,16 @@ export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
             onStep(e.shiftKey ? -1 : 1)
           } else if (e.key === 'Escape') {
             e.preventDefault()
-            searchOpen$.value = false
+            e.stopPropagation()
+            e.currentTarget.blur()
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+            e.preventDefault()
+            e.currentTarget.select()
           }
         }}
       />
       <span class="text-[11px] text-hint tabular-nums whitespace-nowrap">{count}</span>
-      <span class="text-[10px] text-hint whitespace-nowrap max-sm:hidden">↵ next · esc</span>
+      <span class="text-[10px] text-hint whitespace-nowrap max-sm:hidden">↵ next · esc, then N</span>
     </div>
   )
 }

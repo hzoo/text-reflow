@@ -4,18 +4,15 @@ interface ButtonProps {
   active?: boolean
   onClick?: () => void
   class?: string
-  title?: string
-  type?: 'button' | 'submit'
   disabled?: boolean
   children: ComponentChildren
 }
 
-export function Button({ active, onClick, class: className = '', title, type = 'button', disabled, children }: ButtonProps) {
+export function Button({ active, onClick, class: className = '', disabled, children }: ButtonProps) {
   return (
     <button
-      type={type}
+      type="button"
       onClick={onClick}
-      title={title}
       disabled={disabled}
       class={`
         h-8 px-3 rounded-full transition-all duration-150
@@ -38,10 +35,9 @@ interface IconButtonProps {
   onClick?: () => void
   title?: string
   svg: string
-  kbd?: string
 }
 
-export function IconButton({ active, onClick, title, svg, kbd }: IconButtonProps) {
+export function IconButton({ active, onClick, title, svg }: IconButtonProps) {
   return (
     <button
       type="button"
@@ -57,11 +53,6 @@ export function IconButton({ active, onClick, title, svg, kbd }: IconButtonProps
       `}
     >
       <span class="flex items-center justify-center" dangerouslySetInnerHTML={{ __html: svg }} />
-      {kbd && (
-        <kbd class={`absolute top-0.5 right-1 text-[8px] font-bold max-sm:hidden ${active ? 'text-bg opacity-40' : 'text-hint opacity-50'}`}>
-          {kbd}
-        </kbd>
-      )}
     </button>
   )
 }

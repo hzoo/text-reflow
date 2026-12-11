@@ -180,10 +180,10 @@ function StyleTab() {
       </section>
 
       <section class="grid grid-cols-[1fr_1fr_auto] gap-4 items-end">
-        <ScrubberGroup label="Size" kbd="− +" centered>
+        <ScrubberGroup label="Size" kbd="− +">
           <Scrubber min={10} max={128} step={1} value={fontSize$.value} defaultValue={24} onChange={setManualFontSize} />
         </ScrubberGroup>
-        <ScrubberGroup label="Width" centered>
+        <ScrubberGroup label="Width">
           <Scrubber min={200} max={Math.max(800, Math.ceil(window.innerWidth / 50) * 50)} step={20} value={maxWidth$.value} defaultValue={READER_WIDTH} onChange={(v) => { maxWidth$.value = v }} />
         </ScrubberGroup>
         <div class="flex flex-col gap-2 items-center">
@@ -232,7 +232,7 @@ function LiteStyleTab() {
     <div class="flex flex-col gap-6">
       <section class="flex flex-col gap-2">
         <Label>Mode</Label>
-        <SegmentRow flat>
+        <SegmentRow>
           <Button active={variant === 'poster'} onClick={() => { liteVariant$.value = 'poster' }} class="flex-1 max-sm:min-h-11 max-sm:text-[13px]">
             Poster
           </Button>
@@ -245,7 +245,7 @@ function LiteStyleTab() {
       <section class={`flex flex-col gap-6 transition-opacity ${posterActive ? 'opacity-100' : 'opacity-45'}`}>
         <section class="flex flex-col gap-2">
           <Label>Fit Unit</Label>
-          <SegmentRow flat>
+          <SegmentRow>
             <Button
               active={liteFitUnit$.value === 'sentence'}
               disabled={!posterActive}
@@ -267,7 +267,7 @@ function LiteStyleTab() {
 
         <section class="flex flex-col gap-2">
           <Label>Align</Label>
-          <SegmentRow flat>
+          <SegmentRow>
             <Button
               active={litePosterAlign$.value === 'center'}
               disabled={!posterActive}
@@ -460,10 +460,10 @@ function Label({ children, kbd }: { children: any; kbd?: string }) {
   )
 }
 
-function ScrubberGroup({ label, children, kbd, centered }: { label: string; children: any; kbd?: string; centered?: boolean }) {
+function ScrubberGroup({ label, children, kbd }: { label: string; children: any; kbd?: string }) {
   return (
     <div class="flex flex-col gap-2 flex-1">
-      <div class={`flex items-center gap-1.5 px-0.5 ${centered ? 'justify-center' : 'justify-between'}`}>
+      <div class={`flex items-center gap-1.5 px-0.5 justify-center`}>
         <span class="text-[12px] font-bold text-accent italic opacity-70" style={{ fontFamily: READER_FONT }}>{label}</span>
         {kbd && (
           <span class="text-[10px] font-mono text-accent/70 bg-btn-bg px-1.5 py-0.5 rounded">{kbd}</span>
@@ -474,15 +474,15 @@ function ScrubberGroup({ label, children, kbd, centered }: { label: string; chil
   )
 }
 
-function SegmentRow({ children, flat = false }: { children: any; flat?: boolean }) {
+function SegmentRow({ children }: { children: any }) {
   return (
-    <div class={flat ? 'flex gap-2' : 'bg-btn-bg/80 p-1.5 rounded-xl border border-hud-border/10 shadow-inset flex gap-1.5'}>
+    <div class="flex gap-2">
       {children}
     </div>
   )
 }
 
-function FooterToggle({ label, active, onClick, kbd }: { label: string; active: boolean; onClick: () => void; kbd?: string }) {
+function FooterToggle({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
   return (
     <button 
       onClick={onClick}
@@ -495,7 +495,6 @@ function FooterToggle({ label, active, onClick, kbd }: { label: string; active: 
       style={{ fontFamily: READER_FONT }}
     >
       {label}
-      {kbd && <span class={`font-mono font-black opacity-40 text-[9px] tracking-tighter`}>{kbd}</span>}
     </button>
   )
 }

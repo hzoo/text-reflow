@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'preact/hooks'
 
 interface DebugPanelProps {
-  active: boolean
   data: {
     mode: string
     view: string
@@ -32,7 +31,7 @@ interface DebugPanelProps {
   }
 }
 
-export function DebugPanel({ active, data }: DebugPanelProps) {
+export function DebugPanel({ data }: DebugPanelProps) {
   const [collapsed, setCollapsed] = useState(false)
   const [dims, setDims] = useState({ w: 320, h: 480 })
   const isResizing = useRef(false)
@@ -71,7 +70,6 @@ export function DebugPanel({ active, data }: DebugPanelProps) {
     }
   }, [handleMouseMove, handleMouseUp])
 
-  if (!active) return null
 
   return (
     <div

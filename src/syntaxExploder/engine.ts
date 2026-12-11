@@ -586,6 +586,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function layoutForSettings(useAnchor: boolean) {
+    if (useAnchor && Math.abs(panY - animPanY) > window.innerHeight) {
+      animPanY = panY
+      snapWordsToTargets()
+    }
     if (useAnchor) pinFocusedSentence()
     else wrapPin = null
     if (!autoFont || visibleWords.length === 0) {
@@ -1432,6 +1436,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       window.open(link, '_blank', 'noopener')
       return
     }
+    if ((e as PointerEvent).pointerType === 'touch' && zoom === 1) return
     const sentence = sentenceAt(e.offsetX, e.offsetY)
     if (sentence === null || sentence === hoveredSentence) return
     const from = hoveredSentenceGlobal()

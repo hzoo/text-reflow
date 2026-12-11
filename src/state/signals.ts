@@ -5,12 +5,9 @@ import type { FontSizing } from '../syntaxExploder/engine'
 import { migrateOldStorage, activeEntry$, library$, addStarterEntry } from './library'
 
 // Constants
-export const STORAGE_KEY = 'reflow-text'
-export const STORAGE_MARKDOWN_KEY = 'reflow-markdown'
 export const PREFS_KEY = 'reflow-prefs'
 export const DEFAULT_WIDTH = 720
 export const READER_WIDTH = 680
-export const MOBILE_BOTTOM_RESERVE = 60
 export const READER_FONT = '"Iowan Old Style", "Palatino", "Book Antiqua", "Georgia", serif'
 
 // ─── Article State ─────────────────────────────────────────────────────────
@@ -110,9 +107,7 @@ export const activeTab$ = signal<TabId>('style')
 export const markdownMode$ = computed(() => activeEntry$.value?.isMarkdown ?? false)
 
 export const debug$ = signal(false)
-export const inputTab$ = signal<'url' | 'text'>('url')
 export const viewMode$ = signal<'paragraph' | 'full'>(prefs.viewMode)
-export const extraOpen$ = signal(false)
 export const maxWidth$ = signal(markdownMode$.peek() ? READER_WIDTH : DEFAULT_WIDTH)
 export const motionPreset$ = signal<MotionPreset>(prefs.motionPreset)
 export const moveSpeed$ = signal(prefs.moveSpeed)
@@ -160,8 +155,12 @@ export const focusStyle$ = signal<FocusStyleId>(prefs.focusStyle)
 export const sentence$ = signal<number | null>(0)
 const readingPosition$ = signal<{ articleId: string | null; sentence: number | null }>({ articleId: null, sentence: null })
 export const globalSentence$ = computed(() => readingPosition$.value.sentence)
-export const sentenceCount$ = signal(1)
 export const searchOpen$ = signal(false)
+export const searchFocus$ = signal(0)
+export function openSearch() {
+  searchOpen$.value = true
+  searchFocus$.value++
+}
 export const zoomedOut$ = signal(false)
 export const searchQuery$ = signal('')
 export const searchHits$ = signal<number[]>([])

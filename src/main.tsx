@@ -14,12 +14,7 @@ import {
   beat$,
   focusStyle$,
   sentence$,
-  sentenceCount$,
   layoutVersion$,
-  moveSpeed$,
-  panSpeed$,
-  focusSpeed$,
-  fullPush$,
   document$,
   globalSentence$,
   setReadingSentence,
@@ -86,12 +81,11 @@ if (isLite) {
   applyEngineScope(engine)
 
   // Connect state change callback before start()
-  engine.onStateChange = (b: BeatId, f: FocusStyleId, s: number | null, total: number) => {
+  engine.onStateChange = (b: BeatId, f: FocusStyleId, s: number | null) => {
     batch(() => {
       beat$.value = b
       focusStyle$.value = f
       sentence$.value = s
-      sentenceCount$.value = total
       fittedFontSize$.value = engine.getFontSize()
       if (engine.getModel() === document$.peek()) setReadingSentence(engine.getGlobalSentence())
     })
@@ -104,10 +98,6 @@ if (isLite) {
   } else {
     engine.setBeat(initBeat)
     engine.setFocusStyle(initFocusStyle)
-    engine.setMoveSpeed(moveSpeed$.value)
-    engine.setPanSpeed(panSpeed$.value)
-    engine.setFocusSpeed(focusSpeed$.value)
-    engine.setFullFocusPush(fullPush$.value)
   }
   engine.start(localSentence ?? undefined)
 

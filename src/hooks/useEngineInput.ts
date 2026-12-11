@@ -8,6 +8,7 @@ import {
   searchOpen$,
   searchHits$,
   document$,
+  openSearch,
 } from '../state/signals'
 import { pasteToast$ } from '../components/PasteToast'
 import { readFileToEntry, fetchUrlToEntry, normalizeUrlForJina } from '../state/library'
@@ -79,7 +80,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
 
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'f') {
         e.preventDefault()
-        searchOpen$.value = true
+        openSearch()
         return
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -98,7 +99,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (key === ']') deps.jumpHeading(engine, 1)
         else if (key === '[') deps.jumpHeading(engine, -1)
         else if (e.key === 'Backspace') deps.jumpBack(engine)
-        else if (key === '/') { e.preventDefault(); searchOpen$.value = true }
+        else if (key === '/') { e.preventDefault(); openSearch() }
         else if (key === 'n' && searchHits$.peek().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
         else if (key === 'f') engine.cycleFocusStyle()
         else if (key === 'v') deps.toggleViewMode()
@@ -196,7 +197,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
 
       const absX = Math.abs(dx), absY = Math.abs(dy)
       if (absX < 50 && absY < 50) {
-        controlsOpen$.value = !controlsOpen$.value
+        if (engine.getZoom() === 1) controlsOpen$.value = !controlsOpen$.value
         return
       }
 
@@ -210,6 +211,12 @@ export function useEngineInput(deps: UseEngineInputDeps) {
           if (engine.nextSentence() === 'wrap') deps.nextParagraph()
         }
       }
+    }
+
+    const handleClickOutsideMenu = (e: MouseEvent) => {
+      if (!controlsOpen$.value || e.target !== canvas || (e as PointerEvent).pointerType === 'touch') return
+      e.stopPropagation()
+      controlsOpen$.value = false
     }
 
     // --- Paste ---
@@ -253,6 +260,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
 
     // --- Register ---
     window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('click', handleClickOutsideMenu, true)
     window.addEventListener('wheel', handleWheel, { passive: false })
     window.addEventListener('gesturestart', handleGestureStart)
     window.addEventListener('gesturechange', handleGestureChange)
@@ -267,6 +275,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('click', handleClickOutsideMenu, true)
       window.removeEventListener('wheel', handleWheel)
       window.removeEventListener('gesturestart', handleGestureStart)
     window.removeEventListener('gesturechange', handleGestureChange)
