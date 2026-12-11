@@ -1097,7 +1097,11 @@ test('in a window too narrow for a second column, reading, stepping, swiping, cl
 const numbered = Array.from({ length: 300 }, (_, i) => `Line ${i} holds a sentence.`).join('\n')
 
 function settledNumbers(drawnText: { text: string; x: number; y: number; alpha: number }[]) {
-  return drawnText.filter(entry => /^\d+ $/.test(entry.text)).map(entry => ({ ...entry, line: Number(entry.text) }))
+  return drawnText.flatMap((entry, i) => {
+    const run = entry.text.match(/^Line (\d+) /)
+    if (run) return [{ ...entry, line: Number(run[1]) }]
+    return entry.text === 'Line ' && /^\d+ $/.test(drawnText[i + 1]?.text ?? '') ? [{ ...entry, line: Number(drawnText[i + 1].text) }] : []
+  })
 }
 
 test('in a wide window the text above the screen continues dimmer in a column on the left and the text below in one on the right', () => {
@@ -1113,7 +1117,7 @@ test('in a wide window the text above the screen continues dimmer in a column on
     flushFrame()
     const pitch = 720 + 720 * 0.12
     const numbers = settledNumbers(drawnText)
-    const middle = numbers.filter(entry => entry.x > 840 && entry.x < 1560)
+    const middle = numbers.filter(entry => entry.x >= 840 && entry.x < 1560)
     const left = numbers.filter(entry => entry.x < 840 - 64)
     const right = numbers.filter(entry => entry.x > 1560 + 64)
     expect(middle.length).toBeGreaterThan(10)
@@ -1135,6 +1139,7 @@ test('in a wide window the text above the screen continues dimmer in a column on
     }
     expect(Math.max(...left.map(entry => entry.line)) + 1).toBeGreaterThanOrEqual(Math.min(...middle.map(m => m.line)))
     expect(Math.min(...right.map(entry => entry.line)) - 1).toBeLessThanOrEqual(Math.max(...middle.map(m => m.line)))
+    for (const entry of [...left, ...right]) expect(entry.text).toBe(`Line ${entry.line} holds a sentence.`)
     const dimmest = Math.min(...middle.map(entry => entry.alpha))
     for (const entry of [...left, ...right]) {
       expect(entry.alpha).toBeGreaterThan(0)
@@ -1183,7 +1188,7 @@ test('a click on a sentence in a side column reads it next and slides it into th
     engine.setFocusStyle('highlight')
     flushFrame()
     const settled = settledNumbers(drawnText).find(entry => entry.line === target.line && entry.alpha === 1)!
-    expect(settled.x).toBeGreaterThan(840)
+    expect(settled.x).toBeGreaterThanOrEqual(840)
     expect(settled.x).toBeLessThan(1560)
     expect(Math.abs(settled.y - 300)).toBeLessThan(30)
   })

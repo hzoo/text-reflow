@@ -264,6 +264,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let pieceFrom = 0
   let pieceTo = 0
   let pieceStrip = 0
+  let lineRuns: string[] = []
+  let lineRunsEpoch = -1
   const focusFade = new Map<number, number>()
   let wrapPin: { word: Word; x: number } | null = null
   let reflowDip = 0
@@ -706,7 +708,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   internWidthTokens()
   sequence = sequenceFor(visibleWords)
 
-  const { drawWordPlain, drawWordRedactRect, wordUnder, beginFrame } = createRenderer(renderState)
+  const { drawWordPlain, drawWordRedactRect, drawRunSettled, wordUnder, beginFrame } = createRenderer(renderState)
 
   function contentFits(): boolean {
     const availableHeight = window.innerHeight - bottomReserve - 32
@@ -1318,18 +1320,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return Math.ceil((stripTop() + j * stripSpan()) / metrics.lineH)
   }
 
-  function stripDx(j: number) {
-    const pitch = columnPitch()
-    const reach = window.innerWidth / (2 * animZoom) + pitch
-    return j < 0 ? -Math.min(-j * pitch, reach) : Math.min(j * pitch, reach)
-  }
-
   function stripFit(j: number) {
     if (j === 0) return 1
     if (scope.mode !== 'full' || sentenceFollowMode !== 'center') return 0
     const halfW = window.innerWidth / 2
+    const reach = halfW / stripZoom()
     const left = animPadX + j * columnPitch()
-    const shown = Math.min(halfW + halfW / animZoom, left + metrics.maxCols) - Math.max(halfW - halfW / animZoom, left)
+    const shown = Math.min(halfW + reach, left + metrics.maxCols) - Math.max(halfW - reach, left)
     return smooth(2 * shown / metrics.maxCols - 1) * sideShow
   }
 
@@ -1353,16 +1350,16 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function pieceDx(k: number, j: number, landed = columnFold(k)) {
-    const from = stripDx(j)
     const x = anchorX()
-    return from + landed * (colX[k] - x - from) - foldCentre * (colX[colCount - 1] / 2 - x)
+    const map = colX[k] - x
+    return map + (1 - landed) * stripFit(j) * (j * columnPitch() - map) - foldCentre * (colX[colCount - 1] / 2 - x)
   }
 
   function pieceDy(k: number, j: number, landed = columnFold(k)) {
     const lineH = metrics.lineH
-    const from = -j * stripSpan()
+    const map = -(colStartRow[k] - anchorRow) * lineH
     const rowAtPivot = (pivotY() - animPadY - animPanY) / lineH
-    return from + landed * (-(colStartRow[k] - anchorRow) * lineH - from)
+    return map + (1 - landed) * stripFit(j) * (-j * stripSpan() - map)
       - foldCentre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow)) * lineH + foldCentre * PREVIEW_HEIGHT / 2 / animZoom
   }
 
@@ -1548,6 +1545,30 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
   }
 
+  function lineRun(l: number): string {
+    if (lineRunsEpoch !== epoch) {
+      lineRuns = new Array<string>(layout!.lineCount)
+      lineRunsEpoch = epoch
+    }
+    const known = lineRuns[l]
+    if (known !== undefined) return known
+    const words = visibleWords
+    const { lineStart } = layout!
+    const first = words[lineStart[l]]
+    let text = ''
+    for (let i = lineStart[l], end = lineStart[l + 1]; i < end; i++) {
+      const w = words[i]
+      const next = words[i + 1]
+      if (w.imageUrl || w.linkUrl || w.baselineShift !== 0 || w.baseScale !== first.baseScale || w.fontStyle !== first.fontStyle || w.fontWeight !== first.fontWeight
+        || (i + 1 < end && Math.abs(next.targetX - w.targetX - w.pixelWidth) > 1)) {
+        text = ''
+        break
+      }
+      text += w.displayText
+    }
+    return lineRuns[l] = text
+  }
+
   function drawStrip(textAlpha: number) {
     const reach = Math.ceil(window.innerWidth / (2 * animZoom * columnPitch())) + 1
     const shown = enter * (1 - isolateAmount)
@@ -1584,7 +1605,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         for (let i = from; i < to; i++) drawWordRedactRect(words[i], true)
         ctx.fillStyle = theme.text
       } else {
-        for (let i = from; i < to; i++) drawWordPlain(words[i], true)
+        for (let l = fromLine; l < toLine; l++) {
+          const run = lineRun(l)
+          if (run) drawRunSettled(words[lineStart[l]], run)
+          else for (let i = lineStart[l], end = lineStart[l + 1]; i < end; i++) drawWordPlain(words[i], true)
+        }
       }
       ctx.globalAlpha = 1
     }

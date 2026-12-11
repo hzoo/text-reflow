@@ -96,12 +96,22 @@ export function createRenderer(state: RenderState) {
     return bottom >= viewportTop && top <= viewportBottom
   }
 
-  function drawWordText(w: Word, pos: WordPos) {
+  function setWordFont(w: Word, pos: WordPos) {
     if (pos.s > state.scaleEps || w.fontStyle !== 'normal' || w.fontWeight !== 'normal') {
       setFont(fontForScale(pos.s, w.fontStyle, w.fontWeight))
     } else {
       setFont(state.fontString)
     }
+  }
+
+  function drawRunSettled(first: Word, text: string) {
+    const pos = computeWordPosition(first, true)
+    setWordFont(first, pos)
+    ctx.fillText(text, pos.x, pos.y)
+  }
+
+  function drawWordText(w: Word, pos: WordPos) {
+    setWordFont(w, pos)
 
     const prevFill = ctx.fillStyle
     if (w.linkUrl) ctx.fillStyle = state.theme.link
@@ -192,6 +202,7 @@ export function createRenderer(state: RenderState) {
   return {
     drawWordPlain,
     drawWordRedactRect,
+    drawRunSettled,
     wordUnder,
     beginFrame: () => {
       lastFont = '' // Force update
