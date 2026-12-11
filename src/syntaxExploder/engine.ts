@@ -254,6 +254,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let wrapPin: { word: Word; x: number } | null = null
   let reflowDip = 0
   let isolate = false
+  let freeScrollUntil = 0
   let isolateAmount = 0
   const paragraphShow = new Map<number, number>()
   let searchHits: Int32Array | null = null
@@ -887,6 +888,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (Math.abs(dPadX) > EPS) active = true
     animPadX += dPadX * kPad
 
+    if (freeScrollUntil > 0) {
+      active = true
+      if (performance.now() >= freeScrollUntil) {
+        freeScrollUntil = 0
+        updatePanForSentence()
+      }
+    }
+
     const dPan = panY - animPanY
     if (Math.abs(dPan) > EPS) active = true
     animPanY += dPan * kPad
@@ -1099,6 +1108,29 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (to === from) return true
     const row = colStartRow[to] + getSentenceRowBounds(sentence).minRow - colStartRow[from]
     focusAtRow(Math.min(row, colStartRow[to + 1] - 1), colStartWord[to], colStartWord[to + 1], 0)
+    return true
+  }
+
+  function scrollBy(deltaPx: number, direct: boolean): boolean {
+    const focused = hoveredSentenceGlobal()
+    if (sentenceFollowMode !== 'center' || scope.mode !== 'full' || fold > 0 || focused === null || visibleWords.length === 0) return false
+    const lineH = metrics.lineH
+    const centre = pivotY() - metrics.padY
+    const next = Math.max(centre - (lastLayoutMaxRow + 1) * lineH, Math.min(centre, panY - deltaPx / animZoom))
+    if (direct) animPanY += next - panY
+    panY = next
+    freeScrollUntil = performance.now() + 140
+    const row = Math.floor((centre - panY) / lineH)
+    const bounds = getSentenceRowBounds(focused)
+    if (row < bounds.minRow || row > bounds.maxRow) {
+      const words = visibleWords
+      const sentence = words[Math.min(words.length - 1, firstWordAtRow(0, words.length, row))].sentenceIndex - sentenceOffset
+      if (sentence !== hoveredSentence) {
+        hoveredSentence = sentence
+        notifyStateChange()
+      }
+    }
+    invalidate()
     return true
   }
 
@@ -1771,6 +1803,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function setSentence(index: number | null, opts: { snap?: boolean } = {}) {
+    freeScrollUntil = 0
     hoveredSentence = clampIndex(index, sentenceCountInScope)
     updatePanForSentence()
     if (opts.snap) {
@@ -1834,6 +1867,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     inMap,
     stepColumn,
     scrollMap,
+    scrollBy,
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
     setIsolate,
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },

@@ -616,3 +616,36 @@ test('showing one paragraph fades the others out and moves nothing', () => {
     expect(back.hail.y).toBe(before.hail.y)
   })
 })
+
+test('a swipe moves the text by exactly its distance, hands focus to the middle sentence, then centres it', () => {
+  const source = Array.from({ length: 40 }, (_, i) =>
+    `${['Rain', 'Wind', 'Snow', 'Fog', 'Hail'][i % 5]} number ${'x'.repeat(i + 1)} came over the far hill and stayed a long while before leaving.`).join('\n\n')
+  withCanvas(source, ({ engine, flushFrame, focusSentence, drawnText }) => {
+    focusSentence(10)
+    for (let i = 0; i < 200; i++) flushFrame()
+    const marker = `${'x'.repeat(11)} `
+    const yOf = () => {
+      drawnText.length = 0
+      flushFrame()
+      return drawnText.find(entry => entry.text === marker)!.y
+    }
+    engine.scrollBy(0.5, true)
+    const before = yOf()
+
+    expect(engine.scrollBy(30, true)).toBe(true)
+    expect(yOf()).toBeCloseTo(before - 30, 5)
+
+    for (let i = 0; i < 6; i++) engine.scrollBy(30, true)
+    const moved = engine.getGlobalSentence()!
+    expect(moved).toBeGreaterThan(10)
+    expect(yOf()).toBeCloseTo(before - 210, 5)
+
+    for (let i = 0; i < 300; i++) flushFrame()
+    expect(engine.getGlobalSentence()).toBe(moved)
+    drawnText.length = 0
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    const settled = drawnText.find(entry => entry.text === `${'x'.repeat(moved + 1)} `)!
+    expect(Math.abs(settled.y - before)).toBeLessThan(30)
+  })
+})

@@ -158,7 +158,10 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       }
       if (Math.abs(e.deltaY) < 1) return
       e.preventDefault()
-      stepByDelta(e.deltaY, wheelAccum, 60)
+      const notches = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0
+      const fromMouseWheel = e.deltaMode !== 0 || (notches !== 0 && notches % 120 === 0 && Math.abs(e.deltaY) >= 50)
+      const distance = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY
+      if (!engine?.scrollBy(distance, !fromMouseWheel)) stepByDelta(e.deltaY, wheelAccum, 60)
     }
 
     let gestureStartZoom = 1
