@@ -294,6 +294,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let hoverSentence = -1
   let preview: { sentence: number; width: number; font: string; lines: string[]; widths: number[] } | null = null
   let sections: { sentence: number; title: string }[] | null = null
+  let unfolded: { words: Word[]; x: Float64Array; y: Int32Array; maxRow: number; minRows: typeof sentenceMinRow; maxRows: typeof sentenceMinRow } | null = null
   let mapScroll = 0
 
   function applyDPR() {
@@ -687,6 +688,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const { anchorScreenY, anchorSentence, oldLineH, oldFontSize, oldAnimPanY, oldAnimPadY } = anchor ??
       { anchorScreenY: null, anchorSentence: null, oldLineH: metrics.lineH, oldFontSize: laidOutFontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
 
+    unfolded = null
     measureFont()
     
     measureWords()
@@ -1575,6 +1577,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const target = next ? next[focused === null ? 0 : threadIndexFrom(focused, next)] : focused
     const anchor = target !== null && target === focused && fold === 0 ? target : -1
     if (running) captureFade(anchor)
+    const kept = unfolded
+    if (kept) {
+      for (let i = 0; i < kept.words.length; i++) {
+        kept.words[i].targetX = kept.x[i]
+        kept.words[i].targetY = kept.y[i]
+      }
+    }
+    const full = kept ?? (thread ? null : { maxRow: lastLayoutMaxRow, minRows: sentenceMinRow, maxRows: sentenceMaxRow })
     thread = next
     if (next && focused !== null && target !== focused) onJump?.(focused)
     threadWords = []
@@ -1583,7 +1593,31 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     hoveredSentence = target === null ? null : clampIndex(localOf(target), sentenceCountInScope)
     wrapPin = null
     zoom = 1
-    layoutCurrentBeat(true, false)
+    if (next) {
+      let save: typeof unfolded = null
+      if (full) {
+        save = { words: threadWords, x: new Float64Array(threadWords.length), y: new Int32Array(threadWords.length), maxRow: full.maxRow, minRows: full.minRows, maxRows: full.maxRows }
+        for (let i = 0; i < threadWords.length; i++) {
+          save.x[i] = threadWords[i].targetX
+          save.y[i] = threadWords[i].targetY
+        }
+      }
+      sentenceMinRow = new Int32Array(0)
+      sentenceMaxRow = new Int32Array(0)
+      layoutCurrentBeat(true, false)
+      unfolded = save
+    } else if (full) {
+      unfolded = null
+      lastLayoutMaxRow = full.maxRow
+      sentenceMinRow = full.minRows
+      sentenceMaxRow = full.maxRows
+      updateVerticalPadding()
+      updatePanForSentence()
+      buildColumns()
+      reportZoom()
+    } else {
+      layoutCurrentBeat(true, false)
+    }
     animPadY = metrics.padY
     animPanY = panY
     const shift = (oldOrigin - animPadY - animPanY) / metrics.lineH
@@ -1922,7 +1956,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   const onPointerMove = (e: MouseEvent) => {
-    canvas.style.cursor = fold > 0 || linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
+    canvas.style.cursor = linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
     const over = fold > 0 ? columnAt(window.innerWidth / 2 + (e.offsetX - window.innerWidth / 2) / animZoom - animPadX) : -1
     const local = animZoom < 1 && fontSize * animZoom < ZOOM_TEXT_FULL_PX ? sentenceAt(e.offsetX, e.offsetY) : null
     const sentence = local === null || local < 0 ? -1 : thread ? thread[local] : sentenceOffset + local

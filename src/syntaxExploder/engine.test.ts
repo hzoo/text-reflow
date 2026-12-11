@@ -749,3 +749,29 @@ test('a gathered thread names the chapter each time it enters a new one, and sti
     expect(Math.max(...screenBars.map(bar => bar.y + bar.height))).toBeLessThanOrEqual(600)
   })
 })
+
+test('unfolding a thread puts every word back where it was, and still does after the width changed inside the thread', () => {
+  const source = chapters(8, 6)
+  withCanvas(source, ({ engine, flushFrame, setMaxWidth }) => {
+    const words = engine.getModel().words
+    const place = () => words.map(w => `${w.targetX},${w.targetY}`).join(' ')
+    const before = place()
+    const hits = engine.setSearch('Fog')
+    engine.setThread(hits)
+    flushFrame()
+    expect(place()).not.toBe(before)
+    engine.setThread(engine.setSearch('Hail'))
+    engine.setThread(null)
+    expect(place()).toBe(before)
+
+    engine.setThread(hits)
+    setMaxWidth(500)
+    engine.setThread(null)
+    const narrow = place()
+    engine.setThread(hits)
+    engine.setThread(null)
+    expect(place()).toBe(narrow)
+    setMaxWidth(720)
+    expect(place()).toBe(before)
+  })
+})
