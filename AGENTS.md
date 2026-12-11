@@ -2,7 +2,7 @@
 
 This program is like a camera rig for prose.
 
-- Desktop canvas mode is the tracking shot: the sentence being read stays in the middle of the screen and everything else shifts around it, so the eyes never travel beyond the current sentence.
+- Desktop canvas mode is the tracking shot: the sentence being read stays in the middle of the screen and everything else shifts around it, so the eyes never travel beyond the current sentence. While you scroll by hand the text follows your fingers, and the sentence nearest the middle becomes the one being read and settles there when you stop.
 - Mobile lite mode is the poster compositor: each page maximizes text size to fill the viewport without clipping.
 
 ## Real Problem
