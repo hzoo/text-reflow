@@ -167,6 +167,7 @@ export function openSearch() {
 export const zoomedOut$ = signal(false)
 export const searchQuery$ = signal('')
 export const searchHits$ = signal<number[]>([])
+export const thread$ = signal(false)
 export const layoutVersion$ = signal(0) // Bumped on layout for debug panel refresh
 
 const savedPositions = new Map(Object.entries(prefs.positions))

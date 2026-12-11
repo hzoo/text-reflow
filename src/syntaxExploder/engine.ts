@@ -282,6 +282,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let colMeanRows = 0
   let colStartLine = new Int32Array(0)
   let hoverCol = -1
+  let thread: Int32Array | null = null
+  let threadWords: Word[] = []
+  let enter = 1
+  let enterAnchor = -1
+  let omitSentence = -1
+  let shot: HTMLCanvasElement | null = null
+  const THREAD_GAP_ROWS = 3
   let mapScroll = 0
 
   function applyDPR() {
@@ -406,7 +413,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const words = visibleWords
     for (let i = 0; i < words.length; i++) {
       const w = words[i]
-      const local = w.sentenceIndex - sentenceOffset
+      const local = localOf(w.sentenceIndex)
       if (local < 0 || local >= count) continue
       const bottomRow = w.targetY + wordRowSpan(w) - 1
       if (w.targetY < sentenceMinRow[local]) sentenceMinRow[local] = w.targetY
@@ -465,6 +472,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       sentenceCountInScope = model.sentenceCount
       paragraphBreakRows = scope.paragraphBreakRows
       visibleWords = model.words
+      if (thread) {
+        sentenceCountInScope = thread.length
+        visibleWords = threadWords
+      }
     } else {
       const paragraphIndex = scope.paragraphIndex
       sentenceOffset = scope.sentenceOffset
@@ -479,8 +490,25 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     addPerfSample('applyScopeMs', performance.now() - t0)
   }
 
+  function localOf(sentence: number): number {
+    if (!thread) return sentence - sentenceOffset
+    const at = threadIndexFrom(sentence)
+    return thread[at] === sentence ? at : -1
+  }
+
+  function threadIndexFrom(sentence: number, list = thread!): number {
+    let lo = 0
+    let hi = list.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (list[mid] < sentence) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
   function getSentenceRowBounds(sentence: number): { minRow: number; maxRow: number } {
-    const local = sentence - sentenceOffset
+    const local = localOf(sentence)
     if (local >= 0 && local < sentenceMinRow.length) {
       return { minRow: sentenceMinRow[local], maxRow: sentenceMaxRow[local] }
     }
@@ -513,7 +541,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function hoveredSentenceGlobal(): number | null {
     if (hoveredSentence == null) return null
-    return sentenceOffset + hoveredSentence
+    return thread ? thread[hoveredSentence] : sentenceOffset + hoveredSentence
   }
 
   function wordRowSpan(w: Word): number {
@@ -644,7 +672,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     measureFont()
     
     measureWords()
-    const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows, pin: layoutPin() })
+    const { maxRow } = BEATS[beat].layout({ model, metrics, words: visibleWords, paragraphBreakRows, pin: layoutPin(), gapRows: thread ? THREAD_GAP_ROWS : 0 })
     lastLayoutMaxRow = maxRow
     
     // Eagerly update sentence metrics
@@ -747,6 +775,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       renderState.model = model
       imageCache.clear()
       internWidthTokens()
+      thread = null
+      threadWords = []
       searchHits = null
       searchText = null
       modelChanged = true
@@ -937,7 +967,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const words = visibleWords
     const rows = lastLayoutMaxRow + 1
     const viewH = window.innerHeight - bottomReserve - 32
-    if (scope.mode !== 'full' || words.length === 0) return
+    if (scope.mode !== 'full' || thread || words.length === 0) return
     if (viewH / (rows * metrics.lineH) >= ZOOM_TEXT_MIN_PX / fontSize) return
     const budget = Math.max(20, Math.round(Math.sqrt(rows * (columnPitch() / metrics.lineH) * (viewH / window.innerWidth))))
 
@@ -1136,7 +1166,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function focusAtRow(row: number, lo: number, hi: number, direction: number) {
     const words = visibleWords
     const index = Math.max(lo, Math.min(hi - 1, firstWordAtRow(lo, hi, row)))
-    let sentence = words[index].sentenceIndex - sentenceOffset
+    let sentence = localOf(words[index].sentenceIndex)
     if (sentence === hoveredSentence && direction !== 0) sentence = clampIndex(sentence + direction, sentenceCountInScope) ?? sentence
     if (sentence !== hoveredSentence) setSentence(sentence)
   }
@@ -1165,7 +1195,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const bounds = getSentenceRowBounds(focused)
     if (row < bounds.minRow || row > bounds.maxRow) {
       const words = visibleWords
-      const sentence = words[Math.min(words.length - 1, firstWordAtRow(0, words.length, row))].sentenceIndex - sentenceOffset
+      const sentence = localOf(words[Math.min(words.length - 1, firstWordAtRow(0, words.length, row))].sentenceIndex)
       if (sentence !== hoveredSentence) {
         hoveredSentence = sentence
         notifyStateChange()
@@ -1243,8 +1273,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const flight = 1 - 2.8 * landed * (1 - landed)
       ctx.save()
       ctx.translate(dx, dy)
-      if (blocks > 0) drawColumnBlocks(k, focused, flight * blocks)
-      if (blocks < 1) drawLineBars(words, from, to, focused, flight * (1 - blocks), true)
+      if (blocks > 0) drawColumnBlocks(k, focused, flight * blocks * enter)
+      if (blocks < 1) drawLineBars(words, from, to, focused, flight * (1 - blocks) * enter, true)
       drawSearchHits(words, from, to, 0, true)
       ctx.restore()
     }
@@ -1370,37 +1400,120 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number, settled = false) {
     const hits = searchHits
     if (!hits || start >= end) return
-    const base = words[0].tokenIndex
+    const firstToken = words[start].tokenIndex
+    const lastToken = words[end - 1].tokenIndex
     let lo = 0
     let hi = hits.length
     while (lo < hi) {
       const mid = (lo + hi) >> 1
-      if (hits[mid] < base + start) lo = mid + 1
+      if (hits[mid] < firstToken) lo = mid + 1
       else hi = mid
     }
     const firstHit = lo
     const lineH = metrics.lineH
     const minSize = 3 / animZoom
     const originY = animPadY + animPanY
-    ctx.fillStyle = theme.link
-    ctx.globalAlpha = 0.28 + 0.6 * (1 - textAlpha)
-    for (let h = firstHit; h < hits.length && hits[h] < base + end; h++) {
-      const w = words[hits[h] - base]
-      if (hiddenByIsolate(w)) continue
-      const width = Math.max(minSize, w.pixelWidth - (w.spaceAfter ? metrics.spaceW : 0))
-      const height = Math.max(minSize, lineH * w.baseScale)
-      const y = originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2
-      ctx.fillRect(animPadX + (settled ? w.targetX : w.animX) - 2, y, width + 4, height)
-    }
-    if (textAlpha > 0) {
-      ctx.fillStyle = theme.text
-      ctx.globalAlpha = textAlpha
-      for (let h = firstHit; h < hits.length && hits[h] < base + end; h++) {
-        if (!hiddenByIsolate(words[hits[h] - base])) drawWordPlain(words[hits[h] - base])
+    const markAlpha = 0.28 + 0.6 * (1 - textAlpha)
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass === 1 && textAlpha <= 0) break
+      ctx.fillStyle = pass === 0 ? theme.link : theme.text
+      ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * enter
+      let at = start
+      for (let h = firstHit; h < hits.length && hits[h] <= lastToken; h++) {
+        if (thread) {
+          while (words[at].tokenIndex < hits[h]) at++
+          if (words[at].tokenIndex !== hits[h]) continue
+        } else {
+          at = start + hits[h] - firstToken
+        }
+        const w = words[at]
+        if (hiddenByIsolate(w) || w.sentenceIndex === omitSentence) continue
+        if (enter < 1) ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * (w.sentenceIndex === enterAnchor ? 1 : enter)
+        if (pass === 1) {
+          drawWordPlain(w)
+          continue
+        }
+        const width = Math.max(minSize, w.pixelWidth - (w.spaceAfter ? metrics.spaceW : 0))
+        const height = Math.max(minSize, lineH * w.baseScale)
+        const y = originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2
+        ctx.fillRect(animPadX + (settled ? w.targetX : w.animX) - 2, y, width + 4, height)
       }
     }
     ctx.globalAlpha = 1
     ctx.fillStyle = theme.text
+  }
+
+  function drawThreadRules(words: Word[], start: number, end: number, alpha: number) {
+    const lineH = metrics.lineH
+    const thickness = Math.max(1, 1 / animZoom)
+    ctx.globalAlpha = 0.3 * alpha
+    for (let i = Math.max(1, start); i < end; i++) {
+      const w = words[i]
+      const before = words[i - 1]
+      const skipped = w.sentenceIndex - before.sentenceIndex - 1
+      if (skipped <= 0) continue
+      const y = animPadY + animPanY + (before.animY + 1 + w.animY) / 2 * lineH + (before.focusDy + w.focusDy) / 2
+      ctx.fillRect(animPadX, Math.round(y), Math.min(metrics.maxCols, 10 + 12 * Math.log2(1 + skipped)), thickness)
+    }
+    ctx.globalAlpha = 1
+  }
+
+  function setThread(sentences: readonly number[] | null): boolean {
+    const next = sentences && sentences.length > 0 && scope.mode === 'full' ? Int32Array.from(sentences) : null
+    if (!next && !thread) return false
+    if (next && thread && next.length === thread.length && next.every((sentence, i) => sentence === thread![i])) return true
+    const focused = hoveredSentenceGlobal()
+    const oldOrigin = animPadY + animPanY
+    const target = next ? next[focused === null ? 0 : threadIndexFrom(focused, next)] : focused
+    const anchor = target !== null && target === focused && fold === 0 ? target : -1
+    if (running) captureFade(anchor)
+    thread = next
+    if (next && focused !== null && target !== focused) onJump?.(focused)
+    threadWords = []
+    if (next) for (let i = 0; i < next.length; i++) for (const w of model.wordsBySentence[next[i]] ?? []) threadWords.push(w)
+    applyScope(scope)
+    hoveredSentence = target === null ? null : clampIndex(localOf(target), sentenceCountInScope)
+    wrapPin = null
+    zoom = 1
+    layoutCurrentBeat(true, false)
+    animPadY = metrics.padY
+    animPanY = panY
+    const shift = (oldOrigin - animPadY - animPanY) / metrics.lineH
+    const words = visibleWords
+    const { start, end } = findVisibleRange(words, renderState, HOT_RANGE_MARGIN_ROWS * metrics.lineH)
+    for (let i = start; i < end; i++) {
+      const w = words[i]
+      if (w.sentenceIndex === anchor) {
+        w.animY += shift
+      } else {
+        w.animX = w.targetX
+        w.animY = w.targetY
+      }
+      w.focusDy = sentenceYOffset(w.sentenceIndex)
+    }
+    prevAnimStart = prevFocusStart = start
+    prevAnimEnd = prevFocusEnd = end
+    notifyStateChange()
+    invalidate()
+    return true
+  }
+
+  function captureFade(anchor: number) {
+    omitSentence = anchor
+    draw()
+    omitSentence = -1
+    shot ??= canvas.ownerDocument?.createElement('canvas') ?? null
+    if (shot) {
+      shot.width = canvas.width
+      shot.height = canvas.height
+      shot.getContext('2d')?.drawImage(canvas, 0, 0)
+    }
+    enter = 0
+    enterAnchor = anchor
+  }
+
+  function goToGlobal(sentence: number | null) {
+    setSentence(sentence === null ? null : thread ? threadIndexFrom(sentence) : sentence - sentenceOffset)
   }
 
   function sentenceAt(px: number, py: number): number | null {
@@ -1431,7 +1544,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
           best = w
         }
       }
-      return best ? best.sentenceIndex - sentenceOffset : null
+      return best ? localOf(best.sentenceIndex) : null
     }
     const { start, end } = findVisibleRange(words, renderState, 0)
     const focusedOnly = isolateAmount > 0.5 && fontSize * animZoom >= ZOOM_TEXT_FULL_PX ? focusedParagraph() : -1
@@ -1447,7 +1560,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         best = w
       }
     }
-    return best ? best.sentenceIndex - sentenceOffset : null
+    return best ? localOf(best.sentenceIndex) : null
   }
 
   function drawLineBars(words: Word[], start: number, end: number, focused: number | null, alpha: number, settled = false) {
@@ -1567,7 +1680,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
 
     const wasShowingAll = isolateAmount < 0.01
-    const isolateTarget = isolate ? 1 : 0
+    if (enter < 1) {
+      active = true
+      enter += (1 - enter) * -Math.expm1(-dt / 0.07)
+      if (enter > 0.995) enter = 1
+    }
+
+    const isolateTarget = isolate && !thread ? 1 : 0
     if (isolateAmount !== isolateTarget) {
       active = true
       const next = isolateAmount + (isolateTarget - isolateAmount) * -Math.expm1(-dt / 0.09)
@@ -1620,9 +1739,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     focusFade.clear()
     const focused = hoveredSentenceGlobal()
     if (focused !== null) focusFade.set(focused, 1)
-    isolateAmount = isolate ? 1 : 0
+    isolateAmount = isolate && !thread ? 1 : 0
     paragraphShow.clear()
-    if (isolate && focused !== null) paragraphShow.set(focusedParagraph(), 1)
+    if (isolateAmount === 1 && focused !== null) paragraphShow.set(focusedParagraph(), 1)
   }
 
   function focusedParagraph(): number {
@@ -1730,6 +1849,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (!needsRedraw && !animating) return
     needsRedraw = false
 
+    draw()
+    if (animating) rafId = requestAnimationFrame(frame)
+  }
+
+  function draw() {
     clear()
     beginFrame()
     ctx.fillStyle = theme.text
@@ -1752,40 +1876,45 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       drawColumns(hoveredGlobal)
       ctx.restore()
       drawColumnLabels()
-      if (animating) rafId = requestAnimationFrame(frame)
-      return
-    }
+    } else {
+      if (textAlpha < 1) drawLineBars(words, start, end, hoveredGlobal, (1 - textAlpha) * enter)
 
-    if (textAlpha < 1) drawLineBars(words, start, end, hoveredGlobal, 1 - textAlpha)
-
-    if (textAlpha > 0) {
-      if (hoveredGlobal === null || (focusStyle === 'none' && isolateAmount === 0)) {
-        ctx.globalAlpha = textAlpha
-        for (let i = start; i < end; i++) drawWordPlain(words[i])
-      } else {
-        let from = start
-        while (from < end) {
-          const sentence = words[from].sentenceIndex
-          let to = from + 1
-          while (to < end && words[to].sentenceIndex === sentence) to++
-          const shown = paragraphAlpha(words[from].paragraphIndex)
-          if (shown > 0.01) {
-            if (focusStyle === 'none') {
-              ctx.globalAlpha = textAlpha * shown
-              for (let i = from; i < to; i++) drawWordPlain(words[i])
-            } else {
-              drawSentenceRun(words, from, to, focusFade.get(sentence) ?? 0, textAlpha * shown)
+      if (textAlpha > 0) {
+        if (enter === 1 && omitSentence < 0 && (hoveredGlobal === null || (focusStyle === 'none' && isolateAmount === 0))) {
+          ctx.globalAlpha = textAlpha
+          for (let i = start; i < end; i++) drawWordPlain(words[i])
+        } else {
+          let from = start
+          while (from < end) {
+            const sentence = words[from].sentenceIndex
+            let to = from + 1
+            while (to < end && words[to].sentenceIndex === sentence) to++
+            const shown = paragraphAlpha(words[from].paragraphIndex) * (sentence === enterAnchor ? 1 : enter)
+            if (shown > 0.01 && sentence !== omitSentence) {
+              if (focusStyle === 'none' || hoveredGlobal === null) {
+                ctx.globalAlpha = textAlpha * shown
+                for (let i = from; i < to; i++) drawWordPlain(words[i])
+              } else {
+                drawSentenceRun(words, from, to, focusFade.get(sentence) ?? 0, textAlpha * shown)
+              }
             }
+            from = to
           }
-          from = to
         }
+        ctx.globalAlpha = 1
       }
-      ctx.globalAlpha = 1
+      drawSearchHits(words, start, end, textAlpha)
+      if (thread) drawThreadRules(words, start, end, enter)
+      ctx.restore()
     }
-    drawSearchHits(words, start, end, textAlpha)
-    ctx.restore()
 
-    if (animating) rafId = requestAnimationFrame(frame)
+    if (enter < 1 && shot) {
+      ctx.save()
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.globalAlpha = 1 - enter
+      ctx.drawImage(shot, 0, 0)
+      ctx.restore()
+    }
   }
 
   function start(initialSentence?: number) {
@@ -1930,6 +2059,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     scrollBy,
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
     setIsolate,
+    setThread,
+    inThread: () => thread !== null,
+    goToGlobal,
     setSentenceFollowMode: (mode: 'center' | 'reveal') => { sentenceFollowMode = mode },
     commit,
     destroy,

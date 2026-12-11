@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks'
-import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$ } from '../state/signals'
+import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, thread$ } from '../state/signals'
 
 export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
   const input = useRef<HTMLInputElement>(null)
@@ -47,7 +47,16 @@ export function SearchBar({ onStep }: { onStep: (direction: -1 | 1) => void }) {
         }}
       />
       <span class="text-[11px] text-hint tabular-nums whitespace-nowrap">{count}</span>
-      <span class="text-[10px] text-hint whitespace-nowrap max-sm:hidden">↵ next · esc, then N</span>
+      {hits.length > 0 && (
+        <button
+          type="button"
+          class={`text-[11px] whitespace-nowrap cursor-pointer ${thread$.value ? 'text-accent' : 'text-hint hover:text-accent'}`}
+          onClick={() => { thread$.value = !thread$.value }}
+        >
+          {thread$.value ? 'unfold' : 'gather'}
+        </button>
+      )}
+      <span class="text-[10px] text-hint whitespace-nowrap max-sm:hidden">↵ next · esc, then N or G</span>
     </div>
   )
 }

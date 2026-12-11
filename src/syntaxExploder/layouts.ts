@@ -54,7 +54,7 @@ function wrapBackward(words: Word[], pin: Pin, left: number, maxWidth: number, r
   return { row: lineRow, x }
 }
 
-function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin }: LayoutContext, indentShare: number): LayoutResult {
+function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin, gapRows = 0 }: LayoutContext, indentShare: number): LayoutResult {
   const words = overrideWords ?? model.words
   const maxWidth = Number.isFinite(metrics.maxCols) ? metrics.maxCols : 200
   const maxIndent = Math.floor(maxWidth * indentShare)
@@ -93,7 +93,8 @@ function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows
 
     const isParagraphEnd = !next || next.paragraphIndex !== w.paragraphIndex
     const baseBreak = w.breakAfter ? Math.max(1, Number.isFinite(w.breakAfterRows) ? w.breakAfterRows : 1) : 0
-    const breakRows = isParagraphEnd ? Math.max(baseBreak, paragraphBreakRows) : baseBreak
+    const jump = gapRows > 0 && next !== undefined && next.sentenceIndex > w.sentenceIndex + 1
+    const breakRows = jump ? gapRows : isParagraphEnd ? Math.max(baseBreak, paragraphBreakRows) : baseBreak
     if (breakRows > 0) {
       row += breakRows
       x = 0

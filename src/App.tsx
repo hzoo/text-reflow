@@ -45,6 +45,7 @@ import {
   zoomedOut$,
   searchQuery$,
   searchHits$,
+  thread$,
 } from './state/signals'
 import { useEngineInput } from './hooks/useEngineInput'
 import { activeEntry$ } from './state/library'
@@ -141,9 +142,16 @@ export function App({ engine }: AppProps) {
   })
 
   useSignalEffect(() => {
+    const hits = searchHits$.value
+    if (thread$.value && hits.length === 0) thread$.value = false
+    else engineRef.current.setThread(thread$.value ? hits : null)
+  })
+
+  useSignalEffect(() => {
     engineRef.current.onJump = rememberPlace
     engineRef.current.onZoom = zoomedOut => { zoomedOut$.value = zoomedOut }
     void document$.value
+    thread$.value = false
     jumpStack.length = 0
   })
 
@@ -278,7 +286,7 @@ function rememberPlace(sentence: number) {
 function goToSentence(engine: Engine, sentence: number | null) {
   batch(() => {
     if (scopedView() !== 'paragraph' || sentence === null) {
-      engine.setSentence(sentence)
+      engine.goToGlobal(sentence)
       return
     }
     const { paragraphIndex, localSentence } = mapSentenceToParagraph(sentence, sentenceCounts$.value)
@@ -340,6 +348,11 @@ function moveScopedParagraph(engine: Engine, direction: -1 | 1): boolean {
 function jumpParagraph(engine: Engine, direction: -1 | 1) {
   if (scopedView() === 'paragraph') {
     moveScopedParagraph(engine, direction)
+    return
+  }
+  if (engine.inThread()) {
+    if (direction === 1) engine.nextSentence()
+    else engine.prevSentence()
     return
   }
   const counts = sentenceCounts$.value

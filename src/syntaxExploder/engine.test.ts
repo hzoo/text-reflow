@@ -669,3 +669,45 @@ test('the map names each chapter once, over its first column, and never runs a n
     expect(drawnText.some(entry => entry.text.startsWith('… '))).toBe(false)
   })
 })
+
+test('gathering a search keeps only the matching sentences in book order, leaves the one being read in the middle, and unfolds back', () => {
+  const filler = Array.from({ length: 40 }, (_, i) => `Plain sentence number ${i} says nothing much.`).join(' ')
+  const source = `${filler} The otter swam. ${filler} An otter slept here. ${filler} Otters play.`
+  withCanvas(source, ({ engine, flushFrame, drawnText, bars }) => {
+    const hits = engine.setSearch('otter')
+    expect(hits).toEqual([40, 81, 122])
+    engine.setSentence(81, { snap: true })
+    for (let i = 0; i < 5; i++) flushFrame()
+    drawnText.length = 0
+    flushFrame()
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    const before = drawnText.filter(entry => entry.text === 'slept ').at(-1)!.y
+
+    expect(engine.setThread(hits)).toBe(true)
+    expect(engine.getGlobalSentence()).toBe(81)
+    for (let i = 0; i < 80; i++) flushFrame()
+    drawnText.length = 0
+    bars.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const words = new Set(drawnText.map(entry => entry.text.trim()))
+    expect(words.has('swam.') && words.has('slept') && words.has('play.')).toBe(true)
+    expect(words.has('Plain')).toBe(false)
+    expect(drawnText.filter(entry => entry.text === 'slept ').at(-1)!.y).toBeCloseTo(before, 0)
+    expect(drawnText.find(entry => entry.text.trim() === 'swam.')!.y).toBeLessThan(before)
+    expect(bars.filter(bar => bar.height === 1)).toHaveLength(2)
+
+    expect(engine.nextSentence()).toBe('ok')
+    expect(engine.getGlobalSentence()).toBe(122)
+    expect(engine.nextSentence()).toBe('wrap')
+
+    engine.setThread(null)
+    expect(engine.getGlobalSentence()).toBe(122)
+    for (let i = 0; i < 80; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    expect(drawnText.some(entry => entry.text.trim() === 'Plain')).toBe(true)
+  })
+})

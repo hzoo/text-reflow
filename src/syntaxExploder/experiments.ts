@@ -18,6 +18,7 @@ export type LayoutContext = {
   words?: Word[]
   paragraphBreakRows?: number
   pin?: { index: number; x: number }
+  gapRows?: number
 }
 
 // Layout now mutates Word.targetX/Y directly and returns bounds

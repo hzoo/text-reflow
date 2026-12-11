@@ -7,6 +7,7 @@ import {
   setManualFontSize,
   searchOpen$,
   searchHits$,
+  thread$,
   document$,
   openSearch,
 } from '../state/signals'
@@ -109,6 +110,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (e.key === 'Backspace') deps.jumpBack(engine)
         else if (key === '/') { e.preventDefault(); openSearch() }
         else if (key === 'n' && searchHits$.peek().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
+        else if (key === 'g' && searchHits$.peek().length > 0) thread$.value = !thread$.peek()
         else if (key === 'f') engine.cycleFocusStyle()
         else if (key === 'v') deps.toggleViewMode()
         else if (key === 'r' || e.key === 'Home') deps.restartReading(engine)
@@ -124,6 +126,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         }
         else if (e.key === 'Escape') {
           if (controlsOpen$.value) controlsOpen$.value = false
+          else if (thread$.value) thread$.value = false
           else if (searchOpen$.value) searchOpen$.value = false
           else engine.setZoom(1)
         }
