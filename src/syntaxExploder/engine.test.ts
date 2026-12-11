@@ -28,6 +28,7 @@ function withCanvas(source: string, run: (fixture: {
   const listeners = new Map<string, (event?: { offsetX: number; offsetY: number }) => void>()
   let nextFrameId = 0
   let nextTimerId = 0
+  let clock = 1000
 
   const testWindow = {
     innerWidth: 1024,
@@ -66,6 +67,7 @@ function withCanvas(source: string, run: (fixture: {
     cancelAnimationFrame: (id: number) => frames.delete(id),
     setTimeout: (fn: () => void) => { timers.set(++nextTimerId, fn); return nextTimerId },
     clearTimeout: (id: number) => timers.delete(id),
+    performance: { now: () => clock },
   }
   const originals = Object.fromEntries(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { value, configurable: true, writable: true })
@@ -80,7 +82,8 @@ function withCanvas(source: string, run: (fixture: {
       flushFrame: () => {
         const pending = [...frames.values()]
         frames.clear()
-        for (const fn of pending) fn(performance.now() + 16)
+        clock += 16
+        for (const fn of pending) fn(clock)
       },
       pendingTimers: () => timers.size,
       resize: (width, height = testWindow.innerHeight) => {
@@ -372,5 +375,64 @@ test('search marks every match, lists the sentences that hold one, and paints ma
     engine.setFocusStyle('gray')
     flushFrame()
     expect(bars).toHaveLength(0)
+  })
+})
+
+test('the plus and minus keys dim the surrounding text while it rewraps', () => {
+  const source = ['Rain', 'Wind', 'Snow', 'Fog', 'Hail', 'Sun', 'Frost', 'Mist', 'Dew', 'Ice', 'Heat', 'Cloud'].map(name => `${name} has several plain words inside it.`).join(' ')
+  withCanvas(source, ({ engine, flushFrame, focusSentence, drawnText }) => {
+    engine.commit({ fontSizing: { kind: 'manual', size: 20 } })
+    focusSentence(5)
+    for (let i = 0; i < 200; i++) flushFrame()
+    const resting = Math.min(...drawnText.slice(-40).map(entry => entry.alpha))
+
+    drawnText.length = 0
+    engine.commit({ fontSizing: { kind: 'manual', size: 26 } })
+    flushFrame()
+    expect(Math.min(...drawnText.map(entry => entry.alpha))).toBeLessThan(resting / 2)
+  })
+})
+
+test('a glide covers the same ground in the same time however long each frame takes to arrive', () => {
+  const source = Array.from({ length: 40 }, (_, index) => `Sentence ${index} fills a line of its own here.`).join('\n')
+  const yAfter = (framesPerStep: number) => {
+    let y = 0
+    withCanvas(source, ({ engine, flushFrame, drawnText }) => {
+      for (let i = 0; i < 200; i++) flushFrame()
+      engine.setSentence(20)
+      for (let i = 0; i < 6; i++) {
+        flushFrame()
+        for (let j = 1; j < framesPerStep; j++) engine.setFocusStyle('gray')
+      }
+      y = drawnText.findLast(entry => entry.text.startsWith('Sentence'))!.y
+    })
+    return y
+  }
+  expect(yAfter(1)).toBe(yAfter(3))
+})
+
+test('opening another document in another font does not pin its first sentence to a stale place', () => {
+  const next = 'A short opening line. ' + Array.from({ length: 30 }, (_, index) => `Sentence ${index} goes on for a while here.`).join(' ')
+  withCanvas('Old text here. More old text.', ({ engine, flushFrame, drawnText }) => {
+    flushFrame()
+    const model = parseMarkdownText(next)
+    engine.commit({ model, fontFamily: 'Other', scope: { mode: 'full', paragraphBreakRows: 1 } })
+    engine.setSentence(1, { snap: true })
+    drawnText.length = 0
+    flushFrame()
+    const first = drawnText.find(entry => entry.text.startsWith('Sentence'))!
+    const opening = drawnText.find(entry => entry.text.startsWith('A'))!
+    expect(first.y).toBe(opening.y)
+  })
+})
+
+test('opening a short document while zoomed out returns to reading size', () => {
+  const long = Array.from({ length: 400 }, (_, index) => `Sentence ${index} fills a line of its own here.`).join('\n\n')
+  withCanvas(long, ({ engine, flushFrame }) => {
+    flushFrame()
+    engine.toggleOverview()
+    expect(engine.getZoom()).toBeLessThan(0.5)
+    engine.commit({ model: parseMarkdownText('Two short sentences. Right here.') })
+    expect(engine.getZoom()).toBe(1)
   })
 })

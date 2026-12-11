@@ -98,6 +98,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const LAYOUT_NOTIFY_THROTTLE = 200 // ms
   let maxContentWidth = maxWidthOverride ?? 720
   let fontSize = fontSizing?.kind === 'manual' ? clampFontSize(fontSizing.size) : 18
+  let laidOutFontSize = fontSize
   let autoFont = fontSizing?.kind === 'auto'
   let bottomReserve = 0 // Space to reserve at bottom (for HUD on mobile)
   // Controls both vertical block alignment and sentence-following behavior
@@ -571,6 +572,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function layoutForSettings(useAnchor: boolean) {
     if (useAnchor) pinFocusedSentence()
+    else wrapPin = null
     if (!autoFont || visibleWords.length === 0) {
       layoutCurrentBeat(true, useAnchor)
       return
@@ -615,13 +617,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         anchorScreenY = metrics.padY + centerWord.targetY * metrics.lineH + panY
       }
     }
-    return { anchorSentence, anchorScreenY, oldLineH: metrics.lineH, oldFontSize: fontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
+    return { anchorSentence, anchorScreenY, oldLineH: metrics.lineH, oldFontSize: laidOutFontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
   }
 
   function layoutCurrentBeat(invalidateLayout = true, useAnchor = false, anchor = useAnchor ? captureLayoutAnchor() : null) {
     const t0 = performance.now()
     const { anchorScreenY, anchorSentence, oldLineH, oldFontSize, oldAnimPanY, oldAnimPadY } = anchor ??
-      { anchorScreenY: null, anchorSentence: null, oldLineH: metrics.lineH, oldFontSize: fontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
+      { anchorScreenY: null, anchorSentence: null, oldLineH: metrics.lineH, oldFontSize: laidOutFontSize, oldAnimPanY: animPanY, oldAnimPadY: animPadY }
 
     measureFont()
     
@@ -689,7 +691,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       lastLayoutNotify = now
       onLayout?.()
     }
-    if (invalidateLayout) invalidate()
+    if (invalidateLayout) {
+      laidOutFontSize = fontSize
+      zoom = Math.max(zoom, minZoom())
+      invalidate()
+    }
   }
 
   function snapToTargets() {
@@ -786,6 +792,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       applyScope(update.scope)
       needsLayout = true
       scopeChanged = true
+      if (modelChanged) shouldAnchor = false
       // scope change = intentional navigation, don't anchor
     } else if (modelChanged) {
       applyScope(scope)
@@ -1184,9 +1191,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (!running) return
     rafId = 0
 
-    const dtMs = now - last
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
     last = now
-    const dt = Math.min(0.05, dtMs / 1000)
 
     const wordAnim = stepWordAnimation(dt)
     const focusAnim = stepFocus(dt)
@@ -1232,7 +1238,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     drawSearchHits(words, start, end, textAlpha)
     ctx.restore()
 
-    if (animating) requestFrame()
+    if (animating) rafId = requestAnimationFrame(frame)
   }
 
   function start(initialSentence?: number) {
