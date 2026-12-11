@@ -29,6 +29,7 @@ type ReflowPrefs = {
   focusSpeed: number
   fontSize: number
   autoFont?: boolean
+  width?: number
   positions: Record<string, number>
   liteMode: boolean
   liteVariant: 'scroll' | 'poster'
@@ -72,6 +73,7 @@ function loadPrefs(): Partial<ReflowPrefs> {
     if (typeof obj.focusSpeed === 'number' && obj.focusSpeed > 0) out.focusSpeed = obj.focusSpeed
     if (typeof obj.fontSize === 'number' && obj.fontSize >= 8 && obj.fontSize <= 128) out.fontSize = Math.max(10, obj.fontSize)
     if (typeof obj.autoFont === 'boolean') out.autoFont = obj.autoFont
+    if (typeof obj.width === 'number' && obj.width >= 200 && obj.width <= 4000) out.width = obj.width
     if (obj.positions && typeof obj.positions === 'object' && !Array.isArray(obj.positions)) {
       out.positions = Object.fromEntries(Object.entries(obj.positions).filter(
         ([, index]) => typeof index === 'number' && Number.isSafeInteger(index) && index >= 0,
@@ -108,7 +110,8 @@ export const markdownMode$ = computed(() => activeEntry$.value?.isMarkdown ?? fa
 
 export const debug$ = signal(false)
 export const viewMode$ = signal<'paragraph' | 'full'>(prefs.viewMode)
-export const maxWidth$ = signal(markdownMode$.peek() ? READER_WIDTH : DEFAULT_WIDTH)
+export const chosenWidth$ = signal<number | null>(prefs.width ?? null)
+export const maxWidth$ = computed(() => chosenWidth$.value ?? (markdownMode$.value ? READER_WIDTH : DEFAULT_WIDTH))
 export const motionPreset$ = signal<MotionPreset>(prefs.motionPreset)
 export const moveSpeed$ = signal(prefs.moveSpeed)
 export const panSpeed$ = signal(prefs.panSpeed)
@@ -223,7 +226,6 @@ effect(() => {
   const saved = entry ? savedPositions.get(entry.id) ?? 0 : 0
   const sentence = sentenceCount > 0 ? Math.min(saved, sentenceCount - 1) : null
   batch(() => {
-    maxWidth$.value = entry?.isMarkdown ? READER_WIDTH : DEFAULT_WIDTH
     currentPara$.value = mapSentenceToParagraph(sentence ?? 0, sentenceCounts).paragraphIndex
     readingPosition$.value = { articleId: entry?.id ?? null, sentence }
   })
@@ -260,6 +262,7 @@ effect(() => {
     focusSpeed: focusSpeed$.value,
     fontSize: fontSize$.value,
     autoFont: fontSizing$.value.kind === 'auto',
+    ...(chosenWidth$.value === null ? {} : { width: chosenWidth$.value }),
     positions: Object.fromEntries(positions),
     liteMode: liteMode$.value,
     liteVariant: liteVariant$.value,

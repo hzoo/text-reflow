@@ -1,4 +1,4 @@
-import { currentHeading$, headings$, READER_FONT, zoomedOut$ } from '../state/signals'
+import { currentHeading$, headings$, maxWidth$, READER_FONT, zoomedOut$ } from '../state/signals'
 
 export function SectionSpine({ onPick }: { onPick: (sentence: number) => void }) {
   const headings = headings$.value
@@ -7,10 +7,10 @@ export function SectionSpine({ onPick }: { onPick: (sentence: number) => void })
 
   return (
     <nav
-      class="group fixed left-0 top-0 bottom-0 z-10 w-[max(0px,calc((100vw-760px)/2))] max-w-[300px] hidden xl:flex flex-col justify-center pl-6 pr-4"
-      style={{ fontFamily: READER_FONT }}
+      class="group fixed left-0 top-0 bottom-0 z-10 max-w-[300px] hidden xl:flex flex-col justify-center overflow-hidden"
+      style={{ fontFamily: READER_FONT, width: `max(0px, calc((100vw - ${maxWidth$.value + 80}px) / 2))` }}
     >
-      <div class="text-[13px] leading-snug text-accent opacity-40 transition-opacity duration-200 group-hover:opacity-0 truncate">
+      <div class="ml-6 mr-4 text-[13px] leading-snug text-accent opacity-40 transition-opacity duration-200 group-hover:opacity-0 truncate">
         {current?.text ?? headings[0].text}
       </div>
       <ol

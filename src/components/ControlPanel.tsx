@@ -9,6 +9,8 @@ import {
   setViewMode,
   fontSize$,
   maxWidth$,
+  chosenWidth$,
+  flushPrefs,
   motionPreset$,
   fullPush$,
   fontSizing$,
@@ -157,6 +159,14 @@ function StyleTab() {
 
   return (
     <div class="flex flex-col gap-6">
+      {isMobile() && (
+        <Button
+          onClick={() => { liteMode$.value = true; flushPrefs(); location.reload() }}
+          class="max-sm:min-h-11 max-sm:text-[13px]"
+        >
+          Back to phone view
+        </Button>
+      )}
       <section class="grid grid-cols-2 gap-4 items-end">
         <div class="flex flex-col gap-2">
           <Label kbd="1 2">Indent</Label>
@@ -184,7 +194,7 @@ function StyleTab() {
           <Scrubber min={10} max={128} step={1} value={fontSize$.value} defaultValue={24} onChange={setManualFontSize} />
         </ScrubberGroup>
         <ScrubberGroup label="Width">
-          <Scrubber min={200} max={Math.max(800, Math.ceil(window.innerWidth / 50) * 50)} step={20} value={maxWidth$.value} defaultValue={READER_WIDTH} onChange={(v) => { maxWidth$.value = v }} />
+          <Scrubber min={200} max={Math.max(800, Math.ceil(window.innerWidth / 50) * 50)} step={20} value={maxWidth$.value} defaultValue={READER_WIDTH} onChange={(v) => { chosenWidth$.value = v }} />
         </ScrubberGroup>
         <div class="flex flex-col gap-2 items-center">
           <span class="text-[11px] font-bold text-muted/80 text-center italic" style={{ fontFamily: READER_FONT }}>Fit</span>
