@@ -671,7 +671,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (fontSize !== oldFontSize) reflowDip = 1
       animPadY = metrics.padY
       animPanY = panY
-      for (let i = 0, len = visibleWords.length; i < len; i++) {
+      for (let i = prevAnimStart, end = Math.min(prevAnimEnd, visibleWords.length); i < end; i++) {
         const w = visibleWords[i]
         w.animY = rowShift + w.animY * rowScale
         w.animX = pivotX + (w.animX - pivotX) * xScale
