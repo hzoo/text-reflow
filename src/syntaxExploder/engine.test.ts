@@ -16,6 +16,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   images: TestImage[]
   drawnImages: { width: number; height: number }[]
   drawnText: { text: string; x: number; y: number; alpha: number }[]
+  screenText: { text: string; x: number; y: number; alpha: number }[]
   openedUrls: string[]
   scales: number[]
   bars: { x: number; y: number; width: number; height: number }[]
@@ -24,6 +25,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   const images: TestImage[] = []
   const drawnImages: { width: number; height: number }[] = []
   const drawnText: { text: string; x: number; y: number; alpha: number }[] = []
+  const screenText: { text: string; x: number; y: number; alpha: number }[] = []
   const openedUrls: string[] = []
   const scales: number[] = []
   const bars: { x: number; y: number; width: number; height: number }[] = []
@@ -67,7 +69,11 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       bars.push({ x, y, width, height })
       screenBars.push({ x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: width * matrix.k, height: height * matrix.k, alpha: this.globalAlpha })
     },
-    fillText(text: string, x: number, y: number) { finite('fillText', x, y); drawnText.push({ text, x, y, alpha: this.globalAlpha }) },
+    fillText(text: string, x: number, y: number) {
+      finite('fillText', x, y)
+      drawnText.push({ text, x, y, alpha: this.globalAlpha })
+      screenText.push({ text, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, alpha: this.globalAlpha })
+    },
     drawImage(_image: unknown, x: number, y: number, width: number, height: number) {
       finite('drawImage', x, y, width, height)
       drawnImages.push({ width, height })
@@ -119,6 +125,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       images,
       drawnImages,
       drawnText,
+      screenText,
       openedUrls,
       scales,
       bars,
@@ -405,7 +412,7 @@ test('the plus and minus keys dim the surrounding text while it rewraps', () => 
   const source = ['Rain', 'Wind', 'Snow', 'Fog', 'Hail', 'Sun', 'Frost', 'Mist', 'Dew', 'Ice', 'Heat', 'Cloud'].map(name => `${name} has several plain words inside it.`).join(' ')
   withCanvas(source, ({ engine, flushFrame, focusSentence, drawnText }) => {
     engine.commit({ fontSizing: { kind: 'manual', size: 20 } })
-    focusSentence(5)
+    focusSentence(13)
     for (let i = 0; i < 200; i++) flushFrame()
     const resting = Math.min(...drawnText.slice(-40).map(entry => entry.alpha))
 
@@ -982,6 +989,8 @@ test('every word the engine places matches a full layout of the same text, and n
         ['unfold', () => engine.setThread(null)],
         ['ladder', () => engine.setBeat(r() < 0.5 ? 'ladder' : 'reader')],
         ['resize', () => resize(int(500, 1600), int(400, 1000))],
+        ['wide', () => resize(int(1700, 2800), int(400, 1200))],
+        ['side click', () => click(int(0, 2800), int(0, 1199))],
         ['font family', () => engine.commit({ fontFamily: r() < 0.5 ? 'Other' : '' })],
         ['image', () => {
           const image = images.find(img => img.naturalWidth === 0)
@@ -1082,6 +1091,101 @@ test('in a window too narrow for a second column, reading, stepping, swiping, cl
     record()
     expect(frames.length).toBe(32)
     expect(Bun.hash(frames.join('\n')).toString(36)).toMatchSnapshot()
+  })
+})
+
+const numbered = Array.from({ length: 300 }, (_, i) => `Line ${i} holds a sentence.`).join('\n')
+
+function settledNumbers(drawnText: { text: string; x: number; y: number; alpha: number }[]) {
+  return drawnText.filter(entry => /^\d+ $/.test(entry.text)).map(entry => ({ ...entry, line: Number(entry.text) }))
+}
+
+test('in a wide window the text above the screen continues dimmer in a column on the left and the text below in one on the right', () => {
+  withCanvas(numbered, ({ flushFrame, focusSentence, resize, screenText: drawnText }) => {
+    resize(2400, 600)
+    focusSentence(150)
+    for (let i = 0; i < 200; i++) flushFrame()
+    drawnText.length = 0
+    resize(2400, 600)
+    for (let i = 0; i < 200; i++) flushFrame()
+    drawnText.length = 0
+    focusSentence(150)
+    flushFrame()
+    const pitch = 720 + 720 * 0.12
+    const numbers = settledNumbers(drawnText)
+    const middle = numbers.filter(entry => entry.x > 840 && entry.x < 1560)
+    const left = numbers.filter(entry => entry.x < 840 - 64)
+    const right = numbers.filter(entry => entry.x > 1560 + 64)
+    expect(middle.length).toBeGreaterThan(10)
+    expect(left.length).toBeGreaterThan(10)
+    expect(right.length).toBeGreaterThan(10)
+    const anchor = middle.find(entry => entry.line === 150)!
+    const step = middle.find(entry => entry.line === 151)!.y - anchor.y
+    const expected = (line: number) => anchor.y + (line - 150) * step
+    for (const entry of middle) expect(entry.y).toBeCloseTo(expected(entry.line), 6)
+    for (const entry of left) {
+      expect(entry.line).toBeLessThan(Math.min(...middle.filter(m => m.y >= 0).map(m => m.line)))
+      expect(entry.x).toBeCloseTo(anchor.x - pitch, 6)
+      expect(entry.y).toBeCloseTo(expected(entry.line) + 600, 6)
+    }
+    for (const entry of right) {
+      expect(entry.line).toBeGreaterThan(Math.max(...middle.filter(m => m.y + step <= 600).map(m => m.line)))
+      expect(entry.x).toBeCloseTo(anchor.x + pitch, 6)
+      expect(entry.y).toBeCloseTo(expected(entry.line) - 600, 6)
+    }
+    expect(Math.max(...left.map(entry => entry.line)) + 1).toBeGreaterThanOrEqual(Math.min(...middle.map(m => m.line)))
+    expect(Math.min(...right.map(entry => entry.line)) - 1).toBeLessThanOrEqual(Math.max(...middle.map(m => m.line)))
+    const dimmest = Math.min(...middle.map(entry => entry.alpha))
+    for (const entry of [...left, ...right]) {
+      expect(entry.alpha).toBeGreaterThan(0)
+      expect(entry.alpha).toBeLessThan(dimmest)
+    }
+  })
+})
+
+test('the sentence being read is painted in exactly the same place whether or not side columns are showing', () => {
+  const focusAt = (width: number) => {
+    let painted: string[] = []
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, drawnText }) => {
+      resize(width, 600)
+      focusSentence(200)
+      for (let i = 0; i < 200; i++) flushFrame()
+      engine.nextSentence()
+      for (let i = 0; i < 200; i++) flushFrame()
+      drawnText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      painted = drawnText.filter(entry => entry.alpha === 1).map(entry => `${entry.text}@${entry.x - width / 2},${entry.y}`)
+    })
+    return painted
+  }
+  const narrow = focusAt(1024)
+  expect(narrow.length).toBeGreaterThan(5)
+  expect(focusAt(2400)).toEqual(narrow)
+})
+
+test('a click on a sentence in a side column reads it next and slides it into the middle', () => {
+  withCanvas(numbered, ({ engine, flushFrame, focusSentence, resize, click, screenText: drawnText }) => {
+    const origins: number[] = []
+    engine.onJump = (from) => origins.push(from)
+    resize(2400, 600)
+    focusSentence(150)
+    for (let i = 0; i < 200; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const target = settledNumbers(drawnText).find(entry => entry.x > 1600 && entry.y > 200 && entry.y < 400)!
+    click(target.x + 2, target.y + 4)
+    expect(engine.getGlobalSentence()).toBe(target.line)
+    expect(origins).toEqual([150])
+    for (let i = 0; i < 300; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    const settled = settledNumbers(drawnText).find(entry => entry.line === target.line && entry.alpha === 1)!
+    expect(settled.x).toBeGreaterThan(840)
+    expect(settled.x).toBeLessThan(1560)
+    expect(Math.abs(settled.y - 300)).toBeLessThan(30)
   })
 })
 

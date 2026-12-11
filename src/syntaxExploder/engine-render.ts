@@ -62,9 +62,9 @@ export function createRenderer(state: RenderState) {
 
   const tmpPos: WordPos = { x: 0, y: 0, s: 1 }
 
-  function computeWordPosition(w: Word): WordPos {
-    tmpPos.x = state.animPadX + w.animX
-    tmpPos.y = state.animPadY + state.animPanY + w.animY * metrics.lineH + w.focusDy + w.baselineShift * metrics.lineH
+  function computeWordPosition(w: Word, settled = false): WordPos {
+    tmpPos.x = state.animPadX + (settled ? w.targetX : w.animX)
+    tmpPos.y = state.animPadY + state.animPanY + (settled ? w.targetY * metrics.lineH : w.animY * metrics.lineH + w.focusDy) + w.baselineShift * metrics.lineH
     tmpPos.s = w.baseScale
     return tmpPos
   }
@@ -141,17 +141,17 @@ export function createRenderer(state: RenderState) {
   }
 
 
-  function maybePreloadImage(w: Word, pos: WordPos) {
+  function maybePreloadImage(w: Word, pos: WordPos, settled: boolean) {
     if (!w.imageUrl) return
     const entry = state.imageCache.get(w.imageUrl)
     if (entry) return
-    if (isWordNearViewport(w, pos)) state.ensureImage(w.imageUrl)
+    if (settled || isWordNearViewport(w, pos)) state.ensureImage(w.imageUrl)
   }
 
-  function drawWordPlain(w: Word) {
-    const pos = computeWordPosition(w)
-    if (w.imageUrl) maybePreloadImage(w, pos)
-    if (!isWordVisible(w, pos)) return
+  function drawWordPlain(w: Word, settled = false) {
+    const pos = computeWordPosition(w, settled)
+    if (w.imageUrl) maybePreloadImage(w, pos, settled)
+    if (!settled && !isWordVisible(w, pos)) return
     if (w.imageUrl) {
       drawWordImage(w, pos)
     } else {
@@ -159,10 +159,10 @@ export function createRenderer(state: RenderState) {
     }
   }
 
-  function drawWordRedactRect(w: Word) {
-    const pos = computeWordPosition(w)
-    if (w.imageUrl) maybePreloadImage(w, pos)
-    if (!isWordVisible(w, pos)) return
+  function drawWordRedactRect(w: Word, settled = false) {
+    const pos = computeWordPosition(w, settled)
+    if (w.imageUrl) maybePreloadImage(w, pos, settled)
+    if (!settled && !isWordVisible(w, pos)) return
     const width = wordWidth(w) * pos.s
     const height = wordHeight(w) * pos.s
     ctx.fillRect(

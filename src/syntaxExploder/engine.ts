@@ -258,6 +258,12 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let panSpeed = 1
   let focusSpeed = 1
   const DIM_ALPHA = 0.35
+  const SIDE_ALPHA = 0.2
+  const NO_SPAN = { start: 0, end: 0 }
+  let sideShow = 1
+  let pieceFrom = 0
+  let pieceTo = 0
+  let pieceStrip = 0
   const focusFade = new Map<number, number>()
   let wrapPin: { word: Word; x: number } | null = null
   let reflowDip = 0
@@ -495,6 +501,12 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (from >= to) return
     const flow = sequence.flow
     for (let b = blockOfWord(flow, from), last = blockOfWord(flow, to - 1); b <= last; b++) ensureBlock(b)
+  }
+
+  function placeLines(fromLine: number, toLine: number) {
+    const flow = sequence.flow
+    const { lineStart } = layout!
+    for (let b = blockOfWord(flow, lineStart[fromLine]), last = blockOfWord(flow, lineStart[toLine] - 1); b <= last; b++) ensureBlock(b)
   }
 
   function ensureRows(top: number, bottom: number): { start: number; end: number } {
@@ -985,6 +997,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     // Use explicit opt if provided, otherwise auto-detect
     const useAnchor = opts.useAnchor ?? shouldAnchor
+    if (running && shouldAnchor && stripsShown()) sideShow = 0
     if (running) layoutForSettings(useAnchor)
     else layoutCurrentBeat(true, useAnchor)
     // New model: always snap. Scope changes: snap words but preserve camera animation.
@@ -1285,30 +1298,115 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return run
   }
 
-  function columnDx(k: number) {
+  function stripZoom() {
+    return fold > 0 ? ZOOM_TEXT_MIN_PX / fontSize : animZoom
+  }
+
+  function stripSpan() {
+    return window.innerHeight / stripZoom()
+  }
+
+  function stripTop() {
+    return pivotY() - pivotY() / stripZoom() - animPadY - animPanY
+  }
+
+  function stripOf(row: number) {
+    return Math.floor((row * metrics.lineH - stripTop()) / stripSpan())
+  }
+
+  function stripRow(j: number) {
+    return Math.ceil((stripTop() + j * stripSpan()) / metrics.lineH)
+  }
+
+  function stripDx(j: number) {
+    const pitch = columnPitch()
+    const reach = window.innerWidth / (2 * animZoom) + pitch
+    return j < 0 ? -Math.min(-j * pitch, reach) : Math.min(j * pitch, reach)
+  }
+
+  function stripFit(j: number) {
+    if (j === 0) return 1
+    if (scope.mode !== 'full' || sentenceFollowMode !== 'center') return 0
+    const halfW = window.innerWidth / 2
+    const left = animPadX + j * columnPitch()
+    const shown = Math.min(halfW + halfW / animZoom, left + metrics.maxCols) - Math.max(halfW - halfW / animZoom, left)
+    return smooth(2 * shown / metrics.maxCols - 1) * sideShow
+  }
+
+  function stripAt(x: number) {
+    const j = Math.round((x - metrics.maxCols / 2) / columnPitch())
+    return j !== 0 && stripFit(j) > 0 ? j : 0
+  }
+
+  function stripsShown() {
+    return stripFit(-1) > 0 || stripFit(1) > 0
+  }
+
+  function anchorX() {
     const below = Math.max(0, Math.min(colCount - 1, Math.floor(anchorCol)))
     const above = Math.min(colCount - 1, below + 1)
-    const anchorX = colX[below] + (colX[above] - colX[below]) * (anchorCol - below)
-    return columnFold(k) * (colX[k] - anchorX) - foldCentre * (colX[colCount - 1] / 2 - anchorX)
+    return colX[below] + (colX[above] - colX[below]) * (anchorCol - below)
   }
 
-  function columnDy(k: number) {
-    const rowAtPivot = (pivotY() - animPadY - animPanY) / metrics.lineH
-    return -(columnFold(k) * (colStartRow[k] - anchorRow) + foldCentre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow))) * metrics.lineH + foldCentre * PREVIEW_HEIGHT / 2 / animZoom
+  function pieceOf(k: number, row: number) {
+    return columnFold(k) >= 1 ? 0 : stripOf(row)
   }
 
-  function columnAt(x: number) {
-    let k = 0
-    let nearest = Infinity
-    for (let c = 0; c < colCount; c++) {
-      const left = columnDx(c)
-      const distance = x < left ? left - x : Math.max(0, x - left - metrics.maxCols)
-      if (distance < nearest) {
-        nearest = distance
-        k = c
+  function pieceDx(k: number, j: number, landed = columnFold(k)) {
+    const from = stripDx(j)
+    const x = anchorX()
+    return from + landed * (colX[k] - x - from) - foldCentre * (colX[colCount - 1] / 2 - x)
+  }
+
+  function pieceDy(k: number, j: number, landed = columnFold(k)) {
+    const lineH = metrics.lineH
+    const from = -j * stripSpan()
+    const rowAtPivot = (pivotY() - animPadY - animPanY) / lineH
+    return from + landed * (-(colStartRow[k] - anchorRow) * lineH - from)
+      - foldCentre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow)) * lineH + foldCentre * PREVIEW_HEIGHT / 2 / animZoom
+  }
+
+  function setPiece(k: number, j: number) {
+    const a = colStartLine[k]
+    const b = colStartLine[k + 1]
+    pieceStrip = j
+    if (columnFold(k) >= 1) {
+      pieceFrom = a
+      pieceTo = b
+      return
+    }
+    pieceFrom = firstLineAtRow(a, b, stripRow(j))
+    pieceTo = firstLineAtRow(pieceFrom, b, stripRow(j + 1))
+  }
+
+  function pieceAt(x: number, y: number) {
+    const lineH = metrics.lineH
+    let bestK = 0
+    let bestJ = 0
+    let bestX = Infinity
+    let bestY = Infinity
+    for (let k = 0; k < colCount; k++) {
+      const landed = columnFold(k)
+      const first = landed >= 1 ? 0 : stripOf(colStartRow[k])
+      const last = landed >= 1 ? 0 : stripOf(colStartRow[k + 1] - 1)
+      for (let j = first; j <= last; j++) {
+        const left = pieceDx(k, j, landed)
+        const xd = x < left ? left - x : Math.max(0, x - left - metrics.maxCols)
+        if (xd > bestX) continue
+        const dy = pieceDy(k, j, landed)
+        const top = dy + (landed >= 1 ? colStartRow[k] : Math.max(colStartRow[k], stripRow(j))) * lineH
+        const bottom = dy + (landed >= 1 ? colStartRow[k + 1] : Math.min(colStartRow[k + 1], stripRow(j + 1))) * lineH
+        const yd = y < top ? top - y : Math.max(0, y - bottom)
+        if (xd < bestX || yd < bestY) {
+          bestX = xd
+          bestY = yd
+          bestK = k
+          bestJ = j
+        }
       }
     }
-    return k
+    setPiece(bestK, bestJ)
+    return bestK
   }
 
   function inMap() {
@@ -1369,29 +1467,27 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return true
   }
 
-  function drawColumnBlocks(k: number, focused: number | null, alpha: number) {
+  function drawColumnBlocks(fromLine: number, toLine: number, focusRows: { minRow: number; maxRow: number } | null, alpha: number) {
     const words = visibleWords
     const { lineStart: lineWord, lineRow } = layout!
     const lineH = metrics.lineH
     const x = animPadX
     const originY = animPadY + animPanY
     const minHeight = 1 / animZoom
-    const dimmed = focused !== null && focusStyle !== 'none' ? 0.3 : 0.55
-    const end = colStartLine[k + 1]
-    let line = colStartLine[k]
-    while (line < end) {
+    const dimmed = hoveredSentenceGlobal() !== null && focusStyle !== 'none' ? 0.3 : 0.55
+    let line = fromLine
+    while (line < toLine) {
       let next = line + 1
-      while (next < end && lineCut[next] === 0) next++
+      while (next < toLine && lineCut[next] === 0) next++
       const heading = words[lineWord[line]].baseScale > SCALE_EPS
       const height = Math.max(minHeight, (lineRow[next - 1] - lineRow[line] + 1) * lineH - (heading ? 0 : lineH * 0.6))
       ctx.globalAlpha = alpha * (heading ? Math.min(1, dimmed * 2.4) : dimmed * 0.8)
       ctx.fillRect(x, originY + lineRow[line] * lineH, heading ? metrics.maxCols * 0.45 : metrics.maxCols, height)
       line = next
     }
-    if (focused !== null && focusColumn() === k) {
-      const bounds = getSentenceRowBounds(focused)
+    if (focusRows) {
       ctx.globalAlpha = alpha
-      ctx.fillRect(x, originY + bounds.minRow * lineH, metrics.maxCols, Math.max(2 / animZoom, (bounds.maxRow - bounds.minRow + 1) * lineH))
+      ctx.fillRect(x, originY + focusRows.minRow * lineH, metrics.maxCols, Math.max(2 / animZoom, (focusRows.maxRow - focusRows.minRow + 1) * lineH))
     }
     ctx.globalAlpha = 1
   }
@@ -1405,42 +1501,97 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const bottom = renderState.viewBottom - animPadY - animPanY
     const lineH = metrics.lineH
     const blocks = Math.max(0, Math.min(1, (MAP_BLOCK_LINE_PX - lineH * animZoom) / 0.2))
+    const bounds = focused === null ? null : getSentenceRowBounds(focused)
+    const focusK = focused === null ? -1 : focusColumn()
+    const focusJ = bounds === null ? 0 : pieceOf(focusK, bounds.minRow)
     for (let k = 0; k < colCount; k++) {
-      const dx = columnDx(k)
-      if (animPadX + dx > viewRight || animPadX + dx + metrics.maxCols < viewLeft) continue
-      const dy = columnDy(k)
-      const fromLine = firstLineAtRow(colStartLine[k], colStartLine[k + 1], Math.floor((top - dy) / lineH) - 30)
-      const toLine = firstLineAtRow(fromLine, colStartLine[k + 1], Math.ceil((bottom - dy) / lineH) + 1)
-      if (fromLine >= toLine) continue
-      const from = layout!.lineStart[fromLine]
-      const to = layout!.lineStart[toLine]
       const landed = columnFold(k)
       const flight = 1 - 2.8 * landed * (1 - landed)
-      ctx.save()
-      ctx.translate(dx, dy)
-      if (blocks > 0) drawColumnBlocks(k, focused, flight * blocks * enter)
-      if (blocks < 1) drawSettledBars(fromLine, toLine, focused, flight * (1 - blocks) * enter)
-      drawSearchHits(words, from, to, 0, true)
-      drawMarks(words, from, to, true)
-      ctx.restore()
+      const first = landed >= 1 ? 0 : stripOf(colStartRow[k])
+      const last = landed >= 1 ? 0 : stripOf(colStartRow[k + 1] - 1)
+      for (let j = first; j <= last; j++) {
+        const dx = pieceDx(k, j, landed)
+        if (animPadX + dx > viewRight || animPadX + dx + metrics.maxCols < viewLeft) continue
+        const dy = pieceDy(k, j, landed)
+        setPiece(k, j)
+        const fromLine = firstLineAtRow(pieceFrom, pieceTo, Math.floor((top - dy) / lineH) - 30)
+        const toLine = firstLineAtRow(fromLine, pieceTo, Math.ceil((bottom - dy) / lineH) + 1)
+        if (fromLine >= toLine) continue
+        const alpha = flight * enter * (j === 0 ? 1 : landed + (1 - landed) * stripFit(j) * SIDE_ALPHA / DIM_ALPHA)
+        if (alpha <= 0) continue
+        const from = layout!.lineStart[fromLine]
+        const to = layout!.lineStart[toLine]
+        ctx.translate(dx, dy)
+        if (blocks > 0) drawColumnBlocks(fromLine, toLine, k === focusK && j === focusJ ? bounds : null, alpha * blocks)
+        if (blocks < 1) drawSettledBars(fromLine, toLine, focused, alpha * (1 - blocks))
+        drawSearchHits(words, from, to, 0, true)
+        drawMarks(words, from, to, true)
+        ctx.translate(-dx, -dy)
+      }
     }
 
     if (focused !== null) {
-      const bounds = getSentenceRowBounds(focused)
-      const k = focusColumn()
+      const k = focusK
       const size = 3 / animZoom
-      const height = Math.max(size * 2, (bounds.maxRow - bounds.minRow + 1) * lineH)
+      const height = Math.max(size * 2, (bounds!.maxRow - bounds!.minRow + 1) * lineH)
       ctx.fillStyle = theme.link
-      ctx.fillRect(animPadX + columnDx(k) - size * 3, animPadY + animPanY + columnDy(k) + (bounds.minRow + bounds.maxRow + 1) / 2 * lineH - height / 2, size, height)
+      ctx.fillRect(animPadX + pieceDx(k, focusJ) - size * 3, animPadY + animPanY + pieceDy(k, focusJ) + (bounds!.minRow + bounds!.maxRow + 1) / 2 * lineH - height / 2, size, height)
       if (hoverSentence >= 0 && hoverSentence !== focused && hoverCol >= 0) {
         const over = getSentenceRowBounds(hoverSentence)
+        const overJ = pieceOf(hoverCol, over.minRow)
         const overHeight = Math.max(size * 2, (over.maxRow - over.minRow + 1) * lineH)
         ctx.globalAlpha = 0.45
-        ctx.fillRect(animPadX + columnDx(hoverCol) - size * 3, animPadY + animPanY + columnDy(hoverCol) + (over.minRow + over.maxRow + 1) / 2 * lineH - overHeight / 2, size, overHeight)
+        ctx.fillRect(animPadX + pieceDx(hoverCol, overJ) - size * 3, animPadY + animPanY + pieceDy(hoverCol, overJ) + (over.minRow + over.maxRow + 1) / 2 * lineH - overHeight / 2, size, overHeight)
         ctx.globalAlpha = 1
       }
       ctx.fillStyle = theme.text
     }
+  }
+
+  function drawStrip(textAlpha: number) {
+    const reach = Math.ceil(window.innerWidth / (2 * animZoom * columnPitch())) + 1
+    const shown = enter * (1 - isolateAmount)
+    if (shown <= 0) return
+    for (let j = -reach; j <= reach; j++) {
+      if (j === 0) continue
+      const fit = stripFit(j)
+      if (fit > 0) drawStripColumn(j, textAlpha, fit * shown)
+    }
+  }
+
+  function drawStripColumn(j: number, textAlpha: number, alpha: number) {
+    const words = visibleWords
+    const { lineCount: lines, lineStart, lineRow } = layout!
+    const edge = (stripTop() + j * stripSpan()) / metrics.lineH
+    let fromLine = firstLineAtRow(0, lines, edge)
+    if (fromLine > 0) {
+      const w = words[lineStart[fromLine - 1]]
+      if (lineRow[fromLine - 1] + (w.imageH ? Math.ceil(w.imageH / metrics.lineH) : Math.ceil(w.baseScale)) > edge) fromLine--
+    }
+    const toLine = firstLineAtRow(fromLine, lines, stripRow(j + 1))
+    if (fromLine >= toLine) return
+    placeLines(fromLine, toLine)
+    const from = layout!.lineStart[fromLine]
+    const to = layout!.lineStart[toLine]
+    const dx = j * columnPitch()
+    const dy = -j * stripSpan()
+    ctx.translate(dx, dy)
+    if (textAlpha < 1) drawSettledBars(fromLine, toLine, null, (1 - textAlpha) * alpha * SIDE_ALPHA / DIM_ALPHA)
+    if (textAlpha > 0) {
+      ctx.globalAlpha = textAlpha * alpha * SIDE_ALPHA
+      if (focusStyle === 'redact') {
+        ctx.fillStyle = theme.redacted
+        for (let i = from; i < to; i++) drawWordRedactRect(words[i], true)
+        ctx.fillStyle = theme.text
+      } else {
+        for (let i = from; i < to; i++) drawWordPlain(words[i], true)
+      }
+      ctx.globalAlpha = 1
+    }
+    drawSearchHits(words, from, to, textAlpha, true, alpha)
+    drawMarks(words, from, to, true, alpha)
+    if (thread && textAlpha > 0) drawThreadRules(words, from, to, alpha * textAlpha * SIDE_ALPHA / DIM_ALPHA, true)
+    ctx.translate(-dx, -dy)
   }
 
   function drawPreview(amount: number) {
@@ -1503,7 +1654,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const lineH = metrics.lineH
     const focusRun = runOf(focusColumn())
     const hoverRun = hoverCol < 0 ? -1 : runOf(hoverCol)
-    const screenX = (k: number) => halfW + (animPadX + columnDx(k) - halfW) * animZoom
+    const screenX = (k: number) => halfW + (animPadX + pieceDx(k, pieceOf(k, colStartRow[k])) - halfW) * animZoom
     let hoverCut = false
     ctx.font = `11px ${fontFamily}`
     for (let run = 0; run < runCount; run++) {
@@ -1522,7 +1673,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         if (run === hoverRun) hoverCut = true
       }
       if (!text) continue
-      const y = pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + columnDy(k) - pivotY()) * animZoom
+      const y = pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + pieceDy(k, pieceOf(k, colStartRow[k])) - pivotY()) * animZoom
       ctx.globalAlpha = (run === focusRun ? 1 : 0.6) * foldCentre * foldCentre
       ctx.fillText(text, x, y - 16)
     }
@@ -1530,7 +1681,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const k = runStartCol[hoverRun]
       const width = runFits[hoverRun]!.full + 12
       const x = Math.max(8, Math.min(window.innerWidth - width - 8, screenX(k) - 6))
-      const y = Math.max(8, pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + columnDy(k) - pivotY()) * animZoom - 20)
+      const y = Math.max(8, pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + pieceDy(k, pieceOf(k, colStartRow[k])) - pivotY()) * animZoom - 20)
       ctx.globalAlpha = foldCentre
       ctx.clearRect(x, y, width, 18)
       ctx.fillText(runLabels[hoverRun], x + 6, y + 4)
@@ -1592,7 +1743,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return sentences
   }
 
-  function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number, settled = false) {
+  function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number, settled = false, scale = 1) {
     const hits = searchHits
     if (!hits || start >= end) return
     const firstToken = words[start].tokenIndex
@@ -1613,7 +1764,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     for (let pass = 0; pass < 2; pass++) {
       if (pass === 1 && textAlpha <= 0) break
       ctx.fillStyle = pass === 0 ? theme.link : theme.text
-      ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * enter
+      ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * enter * scale
       let at = start
       let placedEnd = -1
       for (let h = firstHit; h < hits.length && hits[h] <= lastToken; h++) {
@@ -1630,9 +1781,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
           ensureBlock(b)
           placedEnd = blockStart[b + 1]
         }
-        if (enter < 1) ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * (w.sentenceIndex === enterAnchor ? 1 : enter)
+        if (enter < 1) ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * (w.sentenceIndex === enterAnchor ? 1 : enter) * scale
         if (pass === 1) {
-          drawWordPlain(w)
+          drawWordPlain(w, settled)
           continue
         }
         const width = Math.max(minSize, w.pixelWidth - (w.spaceAfter ? metrics.spaceW : 0))
@@ -1650,7 +1801,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     invalidate()
   }
 
-  function drawMarks(words: Word[], start: number, end: number, settled = false) {
+  function drawMarks(words: Word[], start: number, end: number, settled = false, scale = 1) {
     if (marks.length === 0 || start >= end) return
     const firstToken = words[start].tokenIndex
     const lastToken = words[end - 1].tokenIndex
@@ -1669,17 +1820,18 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         const index = indexInFlow(w)
         ensureWords(index, index + 1)
       }
-      ctx.globalAlpha = w.sentenceIndex === enterAnchor ? 1 : enter
+      ctx.globalAlpha = (w.sentenceIndex === enterAnchor ? 1 : enter) * scale
       ctx.fillRect(x, originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2, width, height)
     }
     ctx.globalAlpha = 1
     ctx.fillStyle = theme.text
   }
 
-  function drawThreadRules(words: Word[], start: number, end: number, alpha: number) {
+  function drawThreadRules(words: Word[], start: number, end: number, alpha: number, settled = false) {
     const lineH = metrics.lineH
     const thickness = Math.max(1, 1 / animZoom)
     let labelled = false
+    if (settled && start > 0) ensureWords(start - 1, start)
     for (let i = start; i < end; i++) {
       const w = words[i]
       const before = i > 0 ? words[i - 1] : null
@@ -1688,7 +1840,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const section = sectionIndexOf(w.sentenceIndex)
       const entered = section >= 0 && (!before || sectionIndexOf(before.sentenceIndex) !== section)
       if (skipped <= 0 && !entered) continue
-      const y = animPadY + animPanY + (before ? (before.animY + 1 + w.animY) / 2 * lineH + (before.focusDy + w.focusDy) / 2 : (w.animY - 1.5) * lineH + w.focusDy)
+      const y = animPadY + animPanY + (settled
+        ? (before ? (before.targetY + 1 + w.targetY) / 2 : w.targetY - 1.5) * lineH
+        : before ? (before.animY + 1 + w.animY) / 2 * lineH + (before.focusDy + w.focusDy) / 2 : (w.animY - 1.5) * lineH + w.focusDy)
       const length = skipped > 0 ? Math.min(metrics.maxCols, 10 + 12 * Math.log2(1 + skipped)) : 0
       ctx.globalAlpha = 0.3 * alpha
       if (length > 0) ctx.fillRect(animPadX, Math.round(y), length, thickness)
@@ -1763,6 +1917,30 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     setSentence(sentence === null ? null : thread ? threadIndexFrom(sentence) : sentence - sentenceOffset)
   }
 
+  function nearestSettled(localX: number, row: number, lo: number, hi: number): number | null {
+    const words = visibleWords
+    let from = firstWordAtRow(lo, hi, Math.floor(row) - 2)
+    let to = firstWordAtRow(from, hi, Math.floor(row) + 3)
+    if (from >= to) {
+      from = Math.max(lo, Math.min(from, hi - 1))
+      to = from + 1
+    }
+    ensureWords(from, to)
+    let best: Word | null = null
+    let bestDistance = Infinity
+    for (let i = from; i < to; i++) {
+      const w = words[i]
+      const dy = row < w.targetY ? w.targetY - row : Math.max(0, row - w.targetY - wordRowSpan(w))
+      const dx = localX < w.targetX ? w.targetX - localX : Math.max(0, localX - w.targetX - w.pixelWidth)
+      const distance = dy * metrics.lineH * 4 + dx
+      if (distance < bestDistance) {
+        bestDistance = distance
+        best = w
+      }
+    }
+    return best ? localOf(best.sentenceIndex) : null
+  }
+
   function sentenceAt(px: number, py: number): number | null {
     const words = visibleWords
     const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX
@@ -1770,30 +1948,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     let best: Word | null = null
     let bestDistance = Infinity
     if (fold > 0) {
-      const k = columnAt(x)
-      const localX = x - columnDx(k)
-      const row = (y - columnDy(k)) / metrics.lineH
-      const lo = colStartWord[k]
-      const hi = colStartWord[k + 1]
-      let from = firstWordAtRow(lo, hi, Math.floor(row) - 2)
-      let to = firstWordAtRow(from, hi, Math.floor(row) + 3)
-      if (from >= to) {
-        from = Math.max(lo, Math.min(from, hi - 1))
-        to = from + 1
-      }
-      ensureWords(from, to)
-      for (let i = from; i < to; i++) {
-        const w = words[i]
-        const dy = row < w.targetY ? w.targetY - row : Math.max(0, row - w.targetY - wordRowSpan(w))
-        const dx = localX < w.targetX ? w.targetX - localX : Math.max(0, localX - w.targetX - w.pixelWidth)
-        const distance = dy * metrics.lineH * 4 + dx
-        if (distance < bestDistance) {
-          bestDistance = distance
-          best = w
-        }
-      }
-      return best ? localOf(best.sentenceIndex) : null
+      const k = pieceAt(x, y)
+      const j = pieceStrip
+      const { lineStart } = layout!
+      const empty = pieceFrom >= pieceTo
+      return nearestSettled(x - pieceDx(k, j), (y - pieceDy(k, j)) / metrics.lineH, empty ? colStartWord[k] : lineStart[pieceFrom], empty ? colStartWord[k + 1] : lineStart[pieceTo])
     }
+    const strip = words.length > 0 && laidOut() ? stripAt(x) : 0
+    if (strip !== 0) return nearestSettled(x - strip * columnPitch(), (y + strip * stripSpan()) / metrics.lineH, 0, words.length)
     const { start, end } = visibleRange(0)
     const focusedOnly = isolateAmount > 0.5 && fontSize * animZoom >= ZOOM_TEXT_FULL_PX ? focusedParagraph() : -1
     for (let i = start; i < end; i++) {
@@ -1816,8 +1978,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const { lineStart, lineRow, lineLeft, lineRight } = layout!
     const lineH = metrics.lineH
     const thin = Math.min(lineH * 0.85, Math.max(lineH * 0.3, 0.8 / animZoom))
-    const dimmed = focused !== null && focusStyle !== 'none' ? 0.3 : 0.55
-    const focus = focused === null ? { start: 0, end: 0 } : sentenceSpan(focused)
+    const dimmed = hoveredSentenceGlobal() !== null && focusStyle !== 'none' ? 0.3 : 0.55
+    const focus = focused === null ? NO_SPAN : sentenceSpan(focused)
     ctx.fillStyle = theme.text
     for (let l = fromLine; l < toLine; l++) {
       const a = lineStart[l]
@@ -1957,6 +2119,12 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       reflowDip = reflowDip < 0.01 ? 0 : reflowDip * Math.exp(-dt / 0.16)
     }
 
+    if (sideShow < 1) {
+      active = true
+      sideShow += (1 - sideShow) * -Math.expm1(-dt / 0.12)
+      if (sideShow > 0.995) sideShow = 1
+    }
+
     const wasShowingAll = isolateAmount < 0.01
     if (enter < 1) {
       active = true
@@ -2093,7 +2261,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   const onPointerMove = (e: MouseEvent) => {
     canvas.style.cursor = linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
-    const over = fold > 0 ? columnAt(window.innerWidth / 2 + (e.offsetX - window.innerWidth / 2) / animZoom - animPadX) : -1
+    const over = fold > 0 ? pieceAt(window.innerWidth / 2 + (e.offsetX - window.innerWidth / 2) / animZoom - animPadX, pivotY() + (e.offsetY - pivotY()) / animZoom - animPadY - animPanY) : -1
     const local = animZoom < 1 && fontSize * animZoom < ZOOM_TEXT_FULL_PX ? sentenceAt(e.offsetX, e.offsetY) : null
     const sentence = local === null || local < 0 ? -1 : thread ? thread[local] : sentenceOffset + local
     if (over === hoverCol && sentence === hoverSentence) return
@@ -2110,6 +2278,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   const onResize = () => {
+    if (stripsShown()) sideShow = 0
     applyDPR()
     layoutForSettings(true)
     updatePanForSentence()
@@ -2196,6 +2365,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       drawSearchHits(words, start, end, textAlpha)
       drawMarks(words, start, end)
       if (thread && textAlpha > 0) drawThreadRules(words, start, end, enter * textAlpha)
+      if (laidOut()) drawStrip(textAlpha)
       ctx.restore()
       if (textAlpha < 1) drawPreview(1 - textAlpha)
     }
