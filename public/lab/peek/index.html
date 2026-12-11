@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>peek</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f4ef; --fg: #1b1a17; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121211; --fg: #e6e1d6; } }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+  #legend { position: fixed; left: 16px; bottom: 12px; font: 11px/1.5 ui-sans-serif, -apple-system, system-ui, sans-serif; color: var(--fg); opacity: .38; pointer-events: none; user-select: none; white-space: nowrap; }
+  #q { position: fixed; left: 14px; bottom: 44px; width: 180px; font: 13px ui-sans-serif, -apple-system, system-ui, sans-serif; color: var(--fg); background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--fg) 30%, transparent); outline: none; padding: 2px; display: none; }
+  #q.bad { border-bottom-color: #c44; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<input id="q" spellcheck="false" autocomplete="off">
+<div id="legend"><div id="la"></div><div>j k step · drag a sentence up or down, or ← →, to peek · esc close · / term · 1 2 3 text</div></div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

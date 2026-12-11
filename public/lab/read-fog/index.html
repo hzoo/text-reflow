@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>read fog</title>
+<style>
+  :root { --bg: #f6f4ef; --ink: #1c1b19; --rd: #1f6fd6; --un: #d4500a; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121314; --ink: #e9e6df; --rd: #6cb4ff; --un: #ffad42; } }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  .ui { position: fixed; font: 11px/1.45 ui-sans-serif, -apple-system, system-ui, sans-serif; opacity: .42; pointer-events: none; }
+  #legend { left: 16px; bottom: 12px; }
+  #counts { right: 16px; bottom: 12px; opacity: .8; font-variant-numeric: tabular-nums; }
+  #counts b { font-weight: 600; }
+  #counts .r { color: var(--rd); } #counts .u { color: var(--un); }
+  #q { position: fixed; right: 16px; bottom: 9px; width: 180px; border: 0; outline: 0; background: transparent; color: var(--ink);
+       font: 13px ui-sans-serif, -apple-system, system-ui, sans-serif; text-align: right; display: none; }
+  #readout { position: fixed; left: 50%; bottom: 36px; width: 760px; max-width: calc(100vw - 360px); transform: translateX(-50%);
+             height: 64px; pointer-events: none; opacity: 0; transition: opacity .18s; text-align: center; }
+  #rc { font: 10px/16px ui-sans-serif, -apple-system, system-ui, sans-serif; letter-spacing: .08em; opacity: .45; height: 16px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  #rt { font: 15px/22px "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; height: 44px; overflow: hidden;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #rt.unread { opacity: .5; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="legend" class="ui">j k step · z map · / find · n next · u unread · b last stop<br>1 2 3 text</div>
+<div id="counts" class="ui"></div>
+<input id="q" spellcheck="false" autocomplete="off">
+<div id="readout"><div id="rc"></div><div id="rt"></div></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

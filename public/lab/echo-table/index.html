@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>echo table</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f4ef; --fg: #1c1a17; --dim: #8a857c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #131211; --fg: #e9e5dd; --dim: #6f6a62; } }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+  #legend { position: fixed; left: 14px; bottom: 10px; font: 11px/1.4 -apple-system, system-ui, sans-serif; color: var(--dim); opacity: .8; pointer-events: none; }
+  body.audit { overflow: auto; }
+  body.audit pre { font: 12px/1.35 ui-monospace, Menlo, monospace; margin: 24px; white-space: pre; }
+  body.audit .h { color: var(--dim); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="legend">j k sentence · t table · n p next table · 1 2 3 text</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
