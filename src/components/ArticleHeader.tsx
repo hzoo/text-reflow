@@ -1,10 +1,10 @@
-import { articleMetadata$, document$, globalSentence$, READER_FONT } from '../state/signals'
+import { articleMetadata$, document$, globalSentence$, READER_FONT, zoomedOut$ } from '../state/signals'
 
 export function ArticleHeader() {
   const meta = articleMetadata$.value
   const opensWithHeading = (document$.value.words[0]?.baseScale ?? 1) > 1
   if (opensWithHeading) return null
-  const visible = globalSentence$.value === 0
+  const visible = globalSentence$.value === 0 && !zoomedOut$.value
 
   return (
     <div

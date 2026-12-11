@@ -162,6 +162,7 @@ const readingPosition$ = signal<{ articleId: string | null; sentence: number | n
 export const globalSentence$ = computed(() => readingPosition$.value.sentence)
 export const sentenceCount$ = signal(1)
 export const searchOpen$ = signal(false)
+export const zoomedOut$ = signal(false)
 export const searchQuery$ = signal('')
 export const searchHits$ = signal<number[]>([])
 export const layoutVersion$ = signal(0) // Bumped on layout for debug panel refresh

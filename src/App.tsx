@@ -41,6 +41,7 @@ import {
   READER_FONT,
   headings$,
   searchOpen$,
+  zoomedOut$,
   searchQuery$,
   searchHits$,
 } from './state/signals'
@@ -139,6 +140,7 @@ export function App({ engine }: AppProps) {
 
   useSignalEffect(() => {
     engineRef.current.onJump = rememberPlace
+    engineRef.current.onZoom = zoomedOut => { zoomedOut$.value = zoomedOut }
     void document$.value
     jumpStack.length = 0
   })

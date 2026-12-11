@@ -1,9 +1,9 @@
-import { currentHeading$, headings$, READER_FONT } from '../state/signals'
+import { currentHeading$, headings$, READER_FONT, zoomedOut$ } from '../state/signals'
 
 export function SectionSpine({ onPick }: { onPick: (sentence: number) => void }) {
   const headings = headings$.value
   const current = currentHeading$.value
-  if (headings.length < 2) return null
+  if (headings.length < 2 || zoomedOut$.value) return null
 
   return (
     <nav

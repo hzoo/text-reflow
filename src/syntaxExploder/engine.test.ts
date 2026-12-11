@@ -16,6 +16,7 @@ function withCanvas(source: string, run: (fixture: {
   openedUrls: string[]
   scales: number[]
   bars: { x: number; y: number; width: number; height: number }[]
+  screenBars: { x: number; y: number; width: number; height: number; alpha: number }[]
 }) => void) {
   const images: TestImage[] = []
   const drawnImages: { width: number; height: number }[] = []
@@ -23,6 +24,9 @@ function withCanvas(source: string, run: (fixture: {
   const openedUrls: string[] = []
   const scales: number[] = []
   const bars: { x: number; y: number; width: number; height: number }[] = []
+  const screenBars: { x: number; y: number; width: number; height: number; alpha: number }[] = []
+  let matrix = { k: 1, x: 0, y: 0 }
+  const saved: typeof matrix[] = []
   const frames = new Map<number, FrameRequestCallback>()
   const timers = new Map<number, () => void>()
   const listeners = new Map<string, (event?: { offsetX: number; offsetY: number }) => void>()
@@ -45,9 +49,16 @@ function withCanvas(source: string, run: (fixture: {
       const narrowCharacters = text.split('i').length - 1
       return { width: (text.length - narrowCharacters / 2) * fontSize / 2 }
     },
-    setTransform() {}, save() {}, restore() {}, clearRect() {}, strokeRect() {}, translate() {},
-    scale(x: number) { scales.push(x) },
-    fillRect(x: number, y: number, width: number, height: number) { bars.push({ x, y, width, height }) },
+    clearRect() {}, strokeRect() {},
+    setTransform() { matrix = { k: 1, x: 0, y: 0 } },
+    save() { saved.push({ ...matrix }) },
+    restore() { matrix = saved.pop() ?? matrix },
+    translate(x: number, y: number) { matrix = { k: matrix.k, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k } },
+    scale(x: number) { scales.push(x); matrix = { ...matrix, k: matrix.k * x } },
+    fillRect(x: number, y: number, width: number, height: number) {
+      bars.push({ x, y, width, height })
+      screenBars.push({ x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: width * matrix.k, height: height * matrix.k, alpha: this.globalAlpha })
+    },
     fillText(text: string, x: number, y: number) { drawnText.push({ text, x, y, alpha: this.globalAlpha }) },
     drawImage(_image: unknown, _x: number, _y: number, width: number, height: number) {
       drawnImages.push({ width, height })
@@ -100,6 +111,7 @@ function withCanvas(source: string, run: (fixture: {
       openedUrls,
       scales,
       bars,
+      screenBars,
     })
   } finally {
     engine?.destroy()
@@ -243,7 +255,7 @@ test('the overview shrinks a long document to bars and a click there moves the f
     bars.length = 0
     engine.setFocusStyle('gray')
     flushFrame()
-    expect(scales.at(-1)).toBeLessThan(0.2)
+    expect(scales.at(-1)).toBeLessThan(0.3)
     expect(drawnText).toHaveLength(0)
     expect(bars.length).toBeGreaterThan(100)
 
@@ -434,5 +446,92 @@ test('opening a short document while zoomed out returns to reading size', () => 
     expect(engine.getZoom()).toBeLessThan(0.5)
     engine.commit({ model: parseMarkdownText('Two short sentences. Right here.') })
     expect(engine.getZoom()).toBe(1)
+  })
+})
+
+const chapters = (count: number, paragraphs: number) => Array.from({ length: count }, (_, chapter) =>
+  `## Part ${'abcdefghijklmnopqrstuvwxyz'[chapter % 26]}${chapter}\n\n` + Array.from({ length: paragraphs }, (_, paragraph) =>
+    ['Rain', 'Wind', 'Snow', 'Fog', 'Hail', 'Sun'].map(name => `${name} came over the hill and stayed a while in chapter ${'abcdefghijklmnopqrstuvwxyz'[chapter % 26]} part ${'abcdefghijklmnopqrstuvwxyz'[paragraph % 26]}.`).join(' ')).join('\n\n')).join('\n\n')
+
+test('zooming all the way out lays a long text out as side-by-side columns that fit and fill the window', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, screenBars }) => {
+    focusSentence(40)
+    flushFrame()
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    screenBars.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+
+    const left = Math.min(...screenBars.map(bar => bar.x))
+    const right = Math.max(...screenBars.map(bar => bar.x + bar.width))
+    const top = Math.min(...screenBars.map(bar => bar.y))
+    const bottom = Math.max(...screenBars.map(bar => bar.y + bar.height))
+    expect(left).toBeGreaterThanOrEqual(0)
+    expect(right).toBeLessThanOrEqual(1024)
+    expect(top).toBeGreaterThanOrEqual(0)
+    expect(bottom).toBeLessThanOrEqual(600)
+    expect(right - left).toBeGreaterThan(700)
+    expect(Math.abs((left + right) / 2 - 512)).toBeLessThan(40)
+    expect(new Set(screenBars.map(bar => Math.round(bar.x / 20))).size).toBeGreaterThan(8)
+  })
+})
+
+test('a click in a far column of the map moves the focus there and zooming back in returns it to the middle', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, click, drawnText }) => {
+    focusSentence(40)
+    flushFrame()
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    click(150, 300)
+    const early = engine.getGlobalSentence()!
+    for (let i = 0; i < 300; i++) flushFrame()
+    click(900, 300)
+    const late = engine.getGlobalSentence()!
+    expect(late - early).toBeGreaterThan(engine.getModel().sentenceCount / 3)
+
+    engine.setZoom(1)
+    for (let i = 0; i < 400; i++) flushFrame()
+    drawnText.length = 0
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    const focused = drawnText.filter(entry => entry.alpha === 1).map(entry => entry.y)
+    expect(focused.length).toBeGreaterThan(0)
+    expect(Math.abs((Math.min(...focused) + Math.max(...focused)) / 2 - 300)).toBeLessThan(40)
+  })
+})
+
+test('the focused sentence does not move sideways or up and down while the text shrinks to bars', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, screenBars }) => {
+    focusSentence(400)
+    flushFrame()
+    const centres: number[][] = []
+    for (const zoom of [0.36, 0.3]) {
+      engine.setZoom(zoom)
+      for (let i = 0; i < 300; i++) flushFrame()
+      screenBars.length = 0
+      engine.setFocusStyle(zoom === 0.3 ? 'highlight' : 'gray')
+      flushFrame()
+      const strongest = Math.max(...screenBars.map(bar => bar.alpha))
+      const focus = screenBars.filter(bar => bar.alpha === strongest)
+      centres.push([Math.min(...focus.map(bar => bar.x)), (Math.min(...focus.map(bar => bar.y)) + Math.max(...focus.map(bar => bar.y + bar.height))) / 2])
+    }
+    expect(Math.abs(centres[0][1] - centres[1][1])).toBeLessThan(1)
+    expect(Math.abs(centres[0][1] - 300)).toBeLessThan(30)
+    expect(Math.abs((centres[0][0] - 512) / 0.36 - (centres[1][0] - 512) / 0.3)).toBeLessThan(1)
+  })
+})
+
+test('a text that already fits one screen as bars stays a single column', () => {
+  withCanvas(chapters(3, 4), ({ engine, flushFrame, screenBars }) => {
+    flushFrame()
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    screenBars.length = 0
+    engine.setFocusStyle('highlight')
+    flushFrame()
+    const left = Math.min(...screenBars.map(bar => bar.x))
+    const right = Math.max(...screenBars.map(bar => bar.x + bar.width))
+    expect(right - left).toBeLessThan(730)
   })
 })

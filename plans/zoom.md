@@ -27,7 +27,7 @@ Measured in headless Chrome at 1440×900, 8k and 100k words: frames during a pin
 
 Canvas 2D holds 60fps for everything above because at most a few thousand words are legible at once and the rest are bars. A GPU renderer (WebGPU, glyphs as instanced quads from an atlas) becomes worth building when the plane holds many documents and images at once with free panning in both directions, or more than about 10,000 legible words in motion. The layout would not change: it already produces a position per word, which is what an instance buffer wants.
 
-## Chapter columns: plan (2026-12-11, not built)
+## Chapter columns: plan (2026-12-11)
 
 From a planning pass and a performance audit. Numbers marked measured come from the real engine run in bun with a counting fake canvas; canvas raster time is not included.
 
@@ -54,3 +54,9 @@ From a planning pass and a performance audit. Numbers marked measured come from 
 **Deferred.** Free 2D panning, columns at reading size, touch pinch, a second row of columns, a bitmap cache per piece (only if stage 0 fails), gliding a re-wrap while folded.
 
 **Other measured costs worth knowing.** A font size not seen before re-measures every distinct word (23,314 calls at 150k). One layout action is four passes over all words: 6–8ms at 150k, 31–38ms at 800k. Turning Auto on runs seven full layouts: 46ms at 150k, 243ms at 800k. Word objects are about 360 bytes each (54MB at 150k); moving the hot numbers to typed arrays is 2–10× faster per loop but only matters past 150k or once every word is visible.
+
+**Built 2026-12-11.** Stages 0, 2 and most of 3: columns cut at headings (or paragraphs when a section is too tall), the zoom-driven fold (sideways first, then up, with the map centring during the second half), click to jump, search marks, a position tick, heading labels above columns wide enough to hold them, and the margin outline and title hidden while zoomed out. The map may shrink to 0.75px per line where the single column stops at 1.5px.
+
+Measured in headless Chrome at 1440×900, pixel ratio 2: 150k words in 40 columns, zooming out p95 3.0ms and max 12.5ms of script per frame, stepping in the map p95 2.5ms. The stage 0 spike drew 13k bars in p95 2.7ms and 70k in 5.2ms with frames holding 16.7ms.
+
+Not built: the line table (bars are still one `fillRect` per line read from Word objects), left/right as previous/next column, zoom-scaled wheel, a hover label for narrow columns, and a re-wrap glide while folded.

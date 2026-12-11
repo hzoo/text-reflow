@@ -245,6 +245,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const ZOOM_TEXT_MIN_PX = 5
   const ZOOM_TEXT_FULL_PX = 7
   const ZOOM_MIN_LINE_PX = 1.5
+  const ZOOM_MIN_MAP_LINE_PX = 0.75
   let moveSpeed = 1
   let panSpeed = 1
   let focusSpeed = 1
@@ -255,7 +256,21 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let searchMarks: Uint8Array | null = null
   let searchText: string[] | null = null
   let onJump: ((fromGlobalSentence: number) => void) | null = null
+  let onZoom: ((zoomedOut: boolean) => void) | null = null
+  let reportedZoomedOut = false
   let fullFocusPush = false
+  let colCount = 0
+  let colMaxRows = 0
+  let colStartWord = new Int32Array(0)
+  let colStartRow = new Int32Array(0)
+  let colLabels: string[] = []
+  let lineWord = new Int32Array(0)
+  let lineRow = new Int32Array(0)
+  let lineCut = new Uint8Array(0)
+  let anchorCol = 0
+  let anchorRow = 0
+  let foldX = 0
+  let foldY = 0
 
   function applyDPR() {
     // Cap DPR at 2 for mobile perf (3x is 2.25x more pixels than 2x)
@@ -693,7 +708,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
     if (invalidateLayout) {
       laidOutFontSize = fontSize
+      buildColumns()
       zoom = Math.max(zoom, minZoom())
+      reportZoom()
       invalidate()
     }
   }
@@ -878,6 +895,20 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (Math.abs(dPan) > EPS) active = true
     animPanY += dPan * kPad
 
+    if (colCount > 0) {
+      const targetCol = focusColumn()
+      const dCol = targetCol - anchorCol
+      const dRow = colStartRow[targetCol] - anchorRow
+      if (foldX === 0 || (Math.abs(dCol) < EPS && Math.abs(dRow) < 0.5)) {
+        anchorCol = targetCol
+        anchorRow = colStartRow[targetCol]
+      } else {
+        active = true
+        anchorCol += dCol * kPad
+        anchorRow += dRow * kPad
+      }
+    }
+
     const dZoom = Math.log(zoom / animZoom)
     if (Math.abs(dZoom) > EPS) {
       active = true
@@ -888,19 +919,225 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return active
   }
 
+  function columnPitch() {
+    return metrics.maxCols + Math.max(64, metrics.maxCols * 0.12)
+  }
+
+  function buildColumns() {
+    colCount = 0
+    const words = visibleWords
+    const rows = lastLayoutMaxRow + 1
+    const viewH = window.innerHeight - bottomReserve - 32
+    if (scope.mode !== 'full' || words.length === 0) return
+    if (viewH / (rows * metrics.lineH) >= ZOOM_TEXT_MIN_PX / fontSize) return
+    const budget = Math.max(20, Math.round(Math.sqrt(rows * (columnPitch() / metrics.lineH) * (viewH / window.innerWidth))))
+
+    let sectionScale = 0
+    let runnerUp = 0
+    let sectionCount = 0
+    let runnerUpCount = 0
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i]
+      if (w.baseScale <= SCALE_EPS || (i > 0 && words[i - 1].paragraphIndex === w.paragraphIndex)) continue
+      if (w.baseScale === sectionScale) sectionCount++
+      else if (w.baseScale === runnerUp) runnerUpCount++
+      else if (w.baseScale > sectionScale) {
+        runnerUp = sectionScale
+        runnerUpCount = sectionCount
+        sectionScale = w.baseScale
+        sectionCount = 1
+      } else if (w.baseScale > runnerUp) {
+        runnerUp = w.baseScale
+        runnerUpCount = 1
+      }
+    }
+    if (sectionCount < 2) sectionScale = runnerUpCount >= 2 ? runnerUp : 0
+
+    if (lineWord.length < rows + 1) {
+      lineWord = new Int32Array(rows + 1)
+      lineRow = new Int32Array(rows + 1)
+      lineCut = new Uint8Array(rows + 1)
+    }
+    let lines = 0
+    for (let i = 0; i < words.length; i++) {
+      const w = words[i]
+      if (i > 0 && words[i - 1].targetY === w.targetY) continue
+      const paragraphStart = i === 0 || words[i - 1].paragraphIndex !== w.paragraphIndex
+      lineWord[lines] = i
+      lineRow[lines] = w.targetY
+      lineCut[lines] = !paragraphStart ? 0 : sectionScale > 0 && w.baseScale === sectionScale ? 2 : 1
+      lines++
+    }
+
+    const maxColumns = Math.ceil(rows / budget) * 2 + lines
+    if (colStartWord.length < maxColumns + 1) {
+      colStartWord = new Int32Array(maxColumns + 1)
+      colStartRow = new Int32Array(maxColumns + 1)
+    }
+    let count = 0
+    let start = 0
+    while (start < lines) {
+      colStartWord[count] = lineWord[start]
+      colStartRow[count] = lineRow[start]
+      count++
+      const limit = lineRow[start] + budget
+      let end = start + 1
+      while (end < lines && lineRow[end] < limit) end++
+      if (end >= lines) break
+      let cut = end
+      let paragraph = -1
+      for (let j = end; j > start; j--) {
+        if (lineCut[j] === 2) {
+          cut = j
+          paragraph = -1
+          break
+        }
+        if (lineCut[j] === 1 && paragraph < 0 && j - start > (end - start) * 0.6) paragraph = j
+      }
+      start = paragraph >= 0 ? paragraph : cut
+    }
+    if (count < 2) return
+    colStartWord[count] = words.length
+    colStartRow[count] = rows
+    colMaxRows = 0
+    colLabels.length = count
+    for (let k = 0; k < count; k++) {
+      colMaxRows = Math.max(colMaxRows, colStartRow[k + 1] - colStartRow[k])
+      const first = words[colStartWord[k]]
+      let label = ''
+      if (first.baseScale > SCALE_EPS) {
+        for (let i = colStartWord[k]; i < colStartWord[k + 1] && words[i].paragraphIndex === first.paragraphIndex; i++) label += words[i].displayText
+      }
+      colLabels[k] = label.trim()
+    }
+    colCount = count
+    anchorCol = focusColumn()
+    anchorRow = colStartRow[anchorCol]
+  }
+
+  function focusColumn() {
+    const sentence = hoveredSentenceGlobal()
+    const word = sentence === null ? undefined : model.wordsBySentence[sentence]?.[0]
+    if (!word || colCount === 0) return 0
+    const index = word.tokenIndex - visibleWords[0].tokenIndex
+    let lo = 0
+    let hi = colCount - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1
+      if (colStartWord[mid] <= index) lo = mid
+      else hi = mid - 1
+    }
+    return lo
+  }
+
+  function smooth(t: number) {
+    const c = t <= 0 ? 0 : t >= 1 ? 1 : t
+    return c * c * (3 - 2 * c)
+  }
+
+  function updateFold() {
+    const open = ZOOM_TEXT_MIN_PX / fontSize
+    const closed = minZoom()
+    const amount = colCount < 2 || closed >= open || animZoom >= open ? 0 : Math.min(1, Math.log(open / animZoom) / Math.log(open / closed))
+    foldX = smooth(amount / 0.5)
+    foldY = smooth((amount - 0.5) / 0.5)
+  }
+
+  function columnDx(k: number) {
+    return (foldX * (k - anchorCol) - foldY * ((colCount - 1) / 2 - anchorCol)) * columnPitch()
+  }
+
+  function columnDy(k: number) {
+    const rowAtPivot = (pivotY() - animPadY - animPanY) / metrics.lineH
+    return -(foldY * (colStartRow[k] - anchorRow) + foldY * (colMaxRows / 2 - (rowAtPivot - anchorRow))) * metrics.lineH
+  }
+
+  function firstWordAtRow(lo: number, hi: number, row: number) {
+    const words = visibleWords
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (words[mid].targetY < row) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  function drawColumns(focused: number | null) {
+    const words = visibleWords
+    const halfW = window.innerWidth / 2
+    const viewLeft = halfW - halfW / animZoom
+    const viewRight = halfW + halfW / animZoom
+    const top = renderState.viewTop - animPadY - animPanY
+    const bottom = renderState.viewBottom - animPadY - animPanY
+    const lineH = metrics.lineH
+    for (let k = 0; k < colCount; k++) {
+      const dx = columnDx(k)
+      if (animPadX + dx > viewRight || animPadX + dx + metrics.maxCols < viewLeft) continue
+      const dy = columnDy(k)
+      const from = firstWordAtRow(colStartWord[k], colStartWord[k + 1], Math.floor((top - dy) / lineH) - 30)
+      const to = firstWordAtRow(from, colStartWord[k + 1], Math.ceil((bottom - dy) / lineH) + 1)
+      if (from >= to) continue
+      ctx.save()
+      ctx.translate(dx, dy)
+      drawLineBars(words, from, to, focused, 1, true)
+      drawSearchHits(words, from, to, 0, true)
+      ctx.restore()
+    }
+
+    if (focused !== null) {
+      const bounds = getSentenceRowBounds(focused)
+      const k = focusColumn()
+      const size = 3 / animZoom
+      const height = Math.max(size * 2, (bounds.maxRow - bounds.minRow + 1) * lineH)
+      ctx.fillStyle = theme.link
+      ctx.fillRect(animPadX + columnDx(k) - size * 3, animPadY + animPanY + columnDy(k) + (bounds.minRow + bounds.maxRow + 1) / 2 * lineH - height / 2, size, height)
+      ctx.fillStyle = theme.text
+    }
+  }
+
+  function drawColumnLabels() {
+    if (foldY <= 0) return
+    const halfW = window.innerWidth / 2
+    const width = metrics.maxCols * animZoom
+    if (width < 36) return
+    const chars = Math.floor(width / 5.6)
+    ctx.font = `11px ${fontFamily}`
+    ctx.globalAlpha = 0.7 * foldY
+    for (let k = 0; k < colCount; k++) {
+      const label = colLabels[k]
+      if (!label) continue
+      const x = halfW + (animPadX + columnDx(k) - halfW) * animZoom
+      if (x > window.innerWidth || x + width < 0) continue
+      const y = pivotY() + (animPadY + animPanY + colStartRow[k] * metrics.lineH + columnDy(k) - pivotY()) * animZoom
+      ctx.fillText(label.length > chars ? label.slice(0, Math.max(1, chars - 1)) + '…' : label, x, y - 16)
+    }
+    ctx.globalAlpha = 1
+    ctx.font = fontString
+  }
+
   function pivotY() {
     return (window.innerHeight - bottomReserve) / 2
   }
 
   function minZoom() {
-    const fit = (window.innerHeight - bottomReserve - 32) / ((lastLayoutMaxRow + 1) * metrics.lineH)
-    return Math.min(1, Math.max(fit, ZOOM_MIN_LINE_PX / metrics.lineH))
+    const viewH = window.innerHeight - bottomReserve - 32
+    const fit = colCount < 2
+      ? viewH / ((lastLayoutMaxRow + 1) * metrics.lineH)
+      : 0.94 * Math.min((viewH - 24) / (colMaxRows * metrics.lineH), window.innerWidth / (colCount * columnPitch() - columnPitch() + metrics.maxCols))
+    return Math.min(1, Math.max(fit, (colCount < 2 ? ZOOM_MIN_LINE_PX : ZOOM_MIN_MAP_LINE_PX) / metrics.lineH))
+  }
+
+  function reportZoom() {
+    if ((zoom < 1) === reportedZoomedOut) return
+    reportedZoomedOut = zoom < 1
+    onZoom?.(reportedZoomedOut)
   }
 
   function setZoom(next: number) {
     const clamped = Number.isFinite(next) ? Math.max(minZoom(), Math.min(1, next)) : 1
     if (clamped === zoom) return
     zoom = clamped
+    reportZoom()
     invalidate()
   }
 
@@ -931,7 +1168,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return sentences
   }
 
-  function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number) {
+  function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number, settled = false) {
     const marks = searchMarks
     if (!marks) return
     const lineH = metrics.lineH
@@ -944,8 +1181,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (marks[w.tokenIndex] === 0) continue
       const width = Math.max(minSize, w.pixelWidth - (w.spaceAfter ? metrics.spaceW : 0))
       const height = Math.max(minSize, lineH * w.baseScale)
-      const y = originY + w.animY * lineH + w.focusDy + (lineH - height) / 2
-      ctx.fillRect(animPadX + w.animX - 2, y, width + 4, height)
+      const y = originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2
+      ctx.fillRect(animPadX + (settled ? w.targetX : w.animX) - 2, y, width + 4, height)
     }
     if (textAlpha > 0) {
       ctx.fillStyle = theme.text
@@ -964,6 +1201,39 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const y = pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY
     let best: Word | null = null
     let bestDistance = Infinity
+    if (foldX > 0) {
+      let k = 0
+      let nearest = Infinity
+      for (let c = 0; c < colCount; c++) {
+        const left = columnDx(c)
+        const distance = x < left ? left - x : Math.max(0, x - left - metrics.maxCols)
+        if (distance < nearest) {
+          nearest = distance
+          k = c
+        }
+      }
+      const localX = x - columnDx(k)
+      const row = (y - columnDy(k)) / metrics.lineH
+      const lo = colStartWord[k]
+      const hi = colStartWord[k + 1]
+      let from = firstWordAtRow(lo, hi, Math.floor(row) - 2)
+      let to = firstWordAtRow(from, hi, Math.floor(row) + 3)
+      if (from >= to) {
+        from = Math.max(lo, Math.min(from, hi - 1))
+        to = from + 1
+      }
+      for (let i = from; i < to; i++) {
+        const w = words[i]
+        const dy = row < w.targetY ? w.targetY - row : Math.max(0, row - w.targetY - wordRowSpan(w))
+        const dx = localX < w.targetX ? w.targetX - localX : Math.max(0, localX - w.targetX - w.pixelWidth)
+        const distance = dy * metrics.lineH * 4 + dx
+        if (distance < bestDistance) {
+          bestDistance = distance
+          best = w
+        }
+      }
+      return best ? best.sentenceIndex - sentenceOffset : null
+    }
     const { start, end } = findVisibleRange(words, renderState, 0)
     for (let i = start; i < end; i++) {
       const w = words[i]
@@ -979,17 +1249,18 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return best ? best.sentenceIndex - sentenceOffset : null
   }
 
-  function drawLineBars(words: Word[], start: number, end: number, focused: number | null, alpha: number) {
+  function drawLineBars(words: Word[], start: number, end: number, focused: number | null, alpha: number, settled = false) {
     const lineH = metrics.lineH
     const thin = Math.min(lineH * 0.85, Math.max(lineH * 0.3, 0.8 / animZoom))
     const dimmed = focused !== null && focusStyle !== 'none' ? 0.3 : 0.55
     let i = start
     while (i < end) {
       const first = words[i]
-      const y = animPadY + animPanY + first.animY * lineH + first.focusDy
+      const firstX = settled ? first.targetX : first.animX
+      const y = animPadY + animPanY + (settled ? first.targetY * lineH : first.animY * lineH + first.focusDy)
       if (first.imageUrl) {
         ctx.globalAlpha = alpha * dimmed
-        ctx.fillRect(animPadX + first.animX, y, first.imageW, first.imageH)
+        ctx.fillRect(animPadX + firstX, y, first.imageW, first.imageH)
         i++
         continue
       }
@@ -1002,10 +1273,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       }
       const heading = first.baseScale > SCALE_EPS
       const height = heading ? Math.min(lineH * 0.85, thin * 1.8) : thin
-      const width = last.animX + last.pixelWidth - (last.spaceAfter ? metrics.spaceW : 0) - first.animX
+      const width = (settled ? last.targetX : last.animX) + last.pixelWidth - (last.spaceAfter ? metrics.spaceW : 0) - firstX
       ctx.globalAlpha = alpha * (isFocus ? 1 : heading ? Math.min(1, dimmed * 1.8) : dimmed)
       ctx.fillStyle = isFocus && focusStyle === 'highlight' ? theme.highlight : theme.text
-      ctx.fillRect(animPadX + first.animX, y + (lineH - height) / 2, Math.max(1, width), height)
+      ctx.fillRect(animPadX + firstX, y + (lineH - height) / 2, Math.max(1, width), height)
       i = j
     }
     ctx.globalAlpha = 1
@@ -1217,6 +1488,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.scale(animZoom, animZoom)
     ctx.translate(-window.innerWidth / 2, -pivotY())
 
+    updateFold()
+    if (foldX > 0) {
+      drawColumns(hoveredGlobal)
+      ctx.restore()
+      drawColumnLabels()
+      if (animating) rafId = requestAnimationFrame(frame)
+      return
+    }
+
     if (textAlpha < 1) drawLineBars(words, start, end, hoveredGlobal, 1 - textAlpha)
 
     if (textAlpha > 0) {
@@ -1389,5 +1669,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     set onStateChange(fn: typeof onStateChange) { onStateChange = fn },
     set onLayout(fn: typeof onLayout) { onLayout = fn },
     set onJump(fn: typeof onJump) { onJump = fn },
+    set onZoom(fn: typeof onZoom) { onZoom = fn },
   }
 }
