@@ -272,7 +272,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const RUNG_STEP_BARS = 0.6
   const RUNG_SLACK = 0.06
   const GLIDE_RAMP = 0.1
-  const CAM_SETTLE = Math.log(1.3)
+  const MAP_SPAN = 2.2
   const TILE_FADE_S = 0.3
   const TILE_FADE_ZOOM = Math.log(1.5)
   let rungs = new Float64Array(8)
@@ -1337,7 +1337,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const fill = colCount < 2
       ? viewH / ((lastLayoutMaxRow + 1) * metrics.lineH)
       : (viewH - 24 - PREVIEW_HEIGHT) / (colMaxRows * metrics.lineH)
-    const top = Math.min(0.97, Math.max(Math.min(ZOOM_TEXT_MIN_PX / fontSize, fill), minZoom() * 1.15))
+    const floor = minZoom()
+    const top = Math.min(0.97, Math.max(Math.min(ZOOM_TEXT_MIN_PX / fontSize, Math.max(fill, floor * MAP_SPAN)), floor * 1.15))
     const bars = Math.max(top, Math.min(1, ZOOM_TEXT_MIN_PX / fontSize))
     const textSteps = bars < 1 ? Math.max(1, Math.ceil(Math.log(bars) / Math.log(RUNG_STEP_TEXT))) : 0
     const barSteps = top < bars ? Math.max(1, Math.round(Math.log(top / bars) / Math.log(RUNG_STEP_BARS))) : 0
@@ -1426,7 +1427,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const away = Math.log(animZoom / camAt)
     const room = away < 0 ? Math.log(camAt / minZoom()) : Math.log(Math.min(1, ZOOM_TEXT_MIN_PX / fontSize) / camAt)
     if (room <= 1e-6) return 0
-    return 1 - glide(Math.abs(away) / Math.min(CAM_SETTLE, room))
+    return 1 - glide(Math.abs(away) / room)
   }
 
   function placeCamera() {

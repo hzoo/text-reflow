@@ -754,7 +754,7 @@ test('a trackpad sweep into the map and back moves the sentence being read and t
         const marks = new Map(screenText.filter(entry => entry.alpha > 0.5 && entry.y < 200).map(entry => [entry.text, { x: entry.x, y: entry.y }]))
         if (previous) {
           const step = Math.abs(Math.log(k / previous.k))
-          const allowed = (width + height) * 3.5 * step + 0.5
+          const allowed = (width + height) * 3 * step + 0.5
           if (rung !== previous.rung) retiles++
           const pairs: [{ x: number; y: number }, { x: number; y: number }][] = []
           if (anchor && previous.anchor) pairs.push([previous.anchor, anchor])
