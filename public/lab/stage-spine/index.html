@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>stage spine</title>
+<style>
+:root { color-scheme: light dark; --ink: #1c1a16; --bg: #f7f4ed }
+@media (prefers-color-scheme: dark) { :root { --ink: #e7e2d6; --bg: #14130f } }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden }
+canvas { position: fixed; inset: 0; display: block; outline: none }
+#legend { position: fixed; left: 14px; bottom: 12px; font: 11px/1.45 system-ui, sans-serif; color: var(--ink); opacity: .34; pointer-events: none; transition: opacity .4s }
+#toast { position: fixed; left: 0; right: 0; bottom: 14px; text-align: center; font: italic 13px/1 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; color: var(--ink); opacity: 0; transition: opacity .5s; pointer-events: none; transition: opacity .4s }
+#toast.on { opacity: .8; transition: opacity .12s }
+#toast span { background: var(--bg); padding: 4px 12px; border-radius: 3px }
+</style>
+</head>
+<body>
+<canvas tabindex="0"></canvas>
+<div id="legend">space unroll chapter · ← → spine · ↓ ↑ into column · esc<br>j k sentence · 1 2 3 text</div>
+<div id="toast"><span></span></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

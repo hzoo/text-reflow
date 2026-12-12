@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>drift receipt</title>
+<style>
+:root { color-scheme: light dark; --ink: #1c1a16; --bg: #f7f4ed; --acc: #b4502a }
+@media (prefers-color-scheme: dark) { :root { --ink: #e7e2d6; --bg: #14130f; --acc: #e39a62 } }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden }
+canvas { position: fixed; inset: 0; display: block; touch-action: none }
+#find { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); width: 14ch; font: 16px "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; color: var(--acc); background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb, var(--acc) 45%, transparent); text-align: center; outline: none; opacity: 0; pointer-events: none; transition: opacity .15s }
+#find.on { opacity: 1; pointer-events: auto }
+#legend { position: fixed; left: 14px; bottom: 12px; font: 11px/1.45 system-ui, sans-serif; color: var(--ink); opacity: .34; pointer-events: none }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<input id="find" spellcheck="false" autocomplete="off" aria-label="search">
+<div id="legend">j k read · / search · n next · strip: jump · 1 2 3<br>r receipt · k j back · K oldest · ↵ resume · esc</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>
