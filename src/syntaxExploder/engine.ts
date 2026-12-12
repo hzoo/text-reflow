@@ -269,9 +269,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const NO_SPAN = { start: 0, end: 0 }
   let sideShow = 1
   const stripShow = new Map<number, number>()
-  const RUNG_STEP = 0.5
+  const RUNG_STEP_TEXT = 0.82
+  const RUNG_STEP_BARS = 0.6
   const RUNG_SLACK = 0.06
-  const TILE_FADE_S = 0.18
+  const GLIDE_RAMP = 0.1
+  const MAP_SPAN = 2.2
+  const TILE_FADE_S = 0.3
+  const TILE_FADE_ZOOM = Math.log(1.5)
   let rungs = new Float64Array(8)
   let mapRung = 0
   let rung = 0
@@ -282,8 +286,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let coreFrom = 0
   let coreTo = 0
   let drawnZoom = 1
-  let drawnCentre = 0
-  let mapFrom = 1
+  let camX = 0
+  let camY = 0
+  let camShiftX = 0
+  let camShiftY = 0
+  let camAt = 1
+  let shotCamX = 0
+  let shotCamY = 0
+  let drawnCamX = 0
+  let drawnCamY = 0
   const previewBox = new Float64Array(4)
   const segAt = new Int32Array(6)
   let lineRuns: string[] = []
@@ -720,8 +731,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     get animPadY() { return animPadY },
     get animPadX() { return animPadX },
     get animPanY() { return animPanY },
-    get viewTop() { return pivotY() - pivotY() / animZoom },
-    get viewBottom() { return pivotY() + (window.innerHeight - pivotY()) / animZoom },
+    get viewTop() { return pivotY() - pivotY() / animZoom - camY },
+    get viewBottom() { return pivotY() + (window.innerHeight - pivotY()) / animZoom - camY },
     get fontString() { return fontString },
     get fontSize() { return fontSize },
     get hoveredSentence() { return hoveredSentenceGlobal() },
@@ -1119,6 +1130,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     }
 
     const dZoom = Math.log(zoom / animZoom)
+    const zoomWas = animZoom
     if (Math.abs(dZoom) > EPS) {
       active = true
       animZoom *= Math.exp(dZoom * kPad)
@@ -1126,18 +1138,16 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       animZoom = zoom
     }
 
-    if (tileFade < 1) {
+    const next = laidOut() ? rungFor(animZoom, rung) : rung
+    if (next !== rung) {
+      beginTileFade(next)
+      tileFade = Math.min(1, dt / TILE_FADE_S)
       active = true
-      tileFade = Math.min(1, tileFade + dt / TILE_FADE_S)
-      if (tileFade === 1 && rung === mapRung) mapFrom = animZoom
-    } else if (laidOut()) {
-      const next = rungFor(animZoom, rung)
-      if (next !== rung) {
-        beginTileFade(next)
-        tileFade = Math.min(1, dt / TILE_FADE_S)
-        active = true
-      }
+    } else if (tileFade < 1) {
+      active = true
+      tileFade = Math.min(1, tileFade + dt / TILE_FADE_S + Math.abs(Math.log(animZoom / zoomWas)) / TILE_FADE_ZOOM)
     }
+    placeCamera()
     return active
   }
 
@@ -1329,15 +1339,19 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const fill = colCount < 2
       ? viewH / ((lastLayoutMaxRow + 1) * metrics.lineH)
       : (viewH - 24 - PREVIEW_HEIGHT) / (colMaxRows * metrics.lineH)
-    const top = Math.min(0.97, Math.max(Math.min(ZOOM_TEXT_MIN_PX / fontSize, fill), minZoom() * 1.15))
-    const steps = Math.max(1, Math.round(Math.log(top) / Math.log(RUNG_STEP)))
+    const floor = minZoom()
+    const top = Math.min(0.97, Math.max(Math.min(ZOOM_TEXT_MIN_PX / fontSize, Math.max(fill, floor * MAP_SPAN)), floor * 1.15))
+    const bars = Math.max(top, Math.min(1, ZOOM_TEXT_MIN_PX / fontSize))
+    const textSteps = bars < 1 ? Math.max(1, Math.ceil(Math.log(bars) / Math.log(RUNG_STEP_TEXT))) : 0
+    const barSteps = top < bars ? Math.max(1, Math.round(Math.log(top / bars) / Math.log(RUNG_STEP_BARS))) : 0
+    const steps = Math.max(1, textSteps + barSteps)
     if (rungs.length < steps + 1) rungs = new Float64Array(steps + 1)
-    for (let r = 0; r < steps; r++) rungs[r] = Math.pow(top, r / steps)
+    for (let r = 0; r <= textSteps; r++) rungs[r] = Math.pow(bars, r / Math.max(1, textSteps))
+    for (let r = 1; r <= barSteps; r++) rungs[textSteps + r] = bars * Math.pow(top / bars, r / barSteps)
     rungs[steps] = top
     mapRung = steps
     rung = rungFor(animZoom, 0)
     tileFade = 1
-    mapFrom = top * (1 - RUNG_SLACK)
   }
 
   function rungFor(z: number, from: number) {
@@ -1351,11 +1365,92 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return rung === mapRung && colCount >= 2
   }
 
-  function mapCentre() {
-    if (!mapOn() || tileFade < 1) return 0
+  function cameraWeight() {
+    const from = Math.min(1, ZOOM_TEXT_MIN_PX / fontSize)
+    if (animZoom >= from) return 0
     const floor = minZoom()
-    if (mapFrom <= floor * 1.0001) return 1
-    return smooth(Math.log(mapFrom / animZoom) / Math.log(mapFrom / floor))
+    if (from <= floor * 1.0001) return 1
+    return glide(Math.log(from / animZoom) / Math.log(from / floor))
+  }
+
+  function bound(lo: number, hi: number, winLo: number, winHi: number, centre: number) {
+    const a = winLo - lo
+    const b = winHi - hi
+    return a > b ? Math.max(b, Math.min(a, 0)) : Math.max(a, Math.min(b, centre))
+  }
+
+  function cameraFor(r: number, axis: 0 | 1) {
+    if (!laidOut() || scope.mode !== 'full' || sentenceFollowMode !== 'center') return 0
+    const weight = cameraWeight()
+    if (weight === 0) return 0
+    const z = animZoom
+    const lineH = metrics.lineH
+    const origin = animPadY + animPanY
+    const pivot = pivotY()
+    const halfW = window.innerWidth / 2
+    const map = r === mapRung && colCount >= 2
+    if (axis === 0) {
+      const winLo = halfW - (halfW - 8) / z
+      const winHi = halfW + (halfW - 8) / z
+      if (map) {
+        const x = anchorX()
+        const last = colX[colCount - 1]
+        return weight * bound(animPadX + colX[0] - x, animPadX + last + metrics.maxCols - x, winLo, winHi, x - last / 2)
+      }
+      const zr = rungs[Math.min(r, mapRung - 1)]
+      const span = stripSpan(zr)
+      const top = stripTop(zr)
+      const docH = (layout!.maxRow + 1) * lineH
+      const lo = Math.floor(-top / span - 1) + 1
+      const hi = Math.max(lo, Math.ceil((docH - top) / span) - 1)
+      const left = animPadX + lo * columnPitch()
+      const right = animPadX + hi * columnPitch() + metrics.maxCols
+      return weight * bound(left, right, winLo, winHi, (winLo + winHi) / 2 - (left + right) / 2)
+    }
+    const winLo = pivot + (PREVIEW_HEIGHT + 40 - pivot) / z
+    const winHi = pivot + (window.innerHeight - bottomReserve - 16 - pivot) / z
+    if (map) {
+      const top = origin + anchorRow * lineH
+      const rowAtPivot = (pivot - origin) / lineH
+      const centre = -((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow)) * lineH + PREVIEW_HEIGHT / 2 / z
+      return weight * bound(top, top + colMaxRows * lineH, winLo, winHi, centre)
+    }
+    const zr = rungs[Math.min(r, mapRung - 1)]
+    const span = stripSpan(zr)
+    const top = stripTop(zr)
+    const docH = (layout!.maxRow + 1) * lineH
+    const single = top + span >= docH && top <= 0
+    const lo = origin + (single ? Math.max(top, 0) : top)
+    const hi = origin + (single ? Math.min(top + span, docH) : top + span)
+    return weight * bound(lo, hi, winLo, winHi, (winLo + winHi) / 2 - (lo + hi) / 2)
+  }
+
+  function cameraShift() {
+    const away = Math.log(animZoom / camAt)
+    const room = away < 0 ? Math.log(camAt / minZoom()) : Math.log(Math.min(1, ZOOM_TEXT_MIN_PX / fontSize) / camAt)
+    if (room <= 1e-6) return 0
+    return 1 - glide(Math.abs(away) / room)
+  }
+
+  function placeCamera() {
+    const shift = cameraShift()
+    camX = cameraFor(rung, 0) + camShiftX * shift
+    camY = cameraFor(rung, 1) + camShiftY * shift
+  }
+
+  function holdCamera(next: number) {
+    placeCamera()
+    camShiftX = camX - cameraFor(next, 0)
+    camShiftY = camY - cameraFor(next, 1)
+    camAt = animZoom
+  }
+
+  function glide(t: number) {
+    const c = t <= 0 ? 0 : t >= 1 ? 1 : t
+    const v = 1 / (1 - GLIDE_RAMP)
+    if (c < GLIDE_RAMP) return v * c * c / (2 * GLIDE_RAMP)
+    if (c > 1 - GLIDE_RAMP) return 1 - v * (1 - c) * (1 - c) / (2 * GLIDE_RAMP)
+    return v * (c - GLIDE_RAMP / 2)
   }
 
   function stripZoom() {
@@ -1378,7 +1473,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (scope.mode !== 'full' || sentenceFollowMode !== 'center') return false
     const halfW = window.innerWidth / 2
     const reach = halfW / animZoom
-    const left = animPadX + j * columnPitch()
+    const left = animPadX + camX + j * columnPitch()
     return left >= halfW - reach && left + metrics.maxCols <= halfW + reach
   }
 
@@ -1386,11 +1481,16 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return Math.ceil(window.innerWidth / (2 * animZoom * columnPitch())) + 1
   }
 
+  function stripMiddle() {
+    return Math.round(-camX / columnPitch())
+  }
+
   function stepStrips(dt: number) {
     const reach = stripReach()
+    const middle = stripMiddle()
     let moving = false
-    for (const j of stripShow.keys()) if (Math.abs(j) > reach) stripShow.delete(j)
-    for (let j = -reach; j <= reach; j++) {
+    for (const j of stripShow.keys()) if (Math.abs(j - middle) > reach) stripShow.delete(j)
+    for (let j = middle - reach; j <= middle + reach; j++) {
       if (j === 0) continue
       const target = stripFits(j) ? 1 : 0
       const shown = stripShow.get(j) ?? 0
@@ -1431,30 +1531,24 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return colX[below] + (colX[above] - colX[below]) * (anchorCol - below)
   }
 
-  function mapDx(k: number, centre = mapCentre()) {
-    const x = anchorX()
-    const map = colX[k] - x
-    return map - centre * (colX[colCount - 1] / 2 - x)
+  function mapDx(k: number) {
+    return colX[k] - anchorX()
   }
 
-  function mapDy(k: number, centre = mapCentre()) {
-    const lineH = metrics.lineH
-    const map = -(colStartRow[k] - anchorRow) * lineH
-    const rowAtPivot = (pivotY() - animPadY - animPanY) / lineH
-    return map - centre * ((colMeanRows + colMaxRows) / 4 - (rowAtPivot - anchorRow)) * lineH + centre * PREVIEW_HEIGHT / 2 / animZoom
+  function mapDy(k: number) {
+    return -(colStartRow[k] - anchorRow) * metrics.lineH
   }
 
   function mapColumnAt(x: number, y: number) {
     const lineH = metrics.lineH
-    const centre = mapCentre()
     let best = 0
     let bestX = Infinity
     let bestY = Infinity
     for (let k = 0; k < colCount; k++) {
-      const left = mapDx(k, centre)
+      const left = mapDx(k)
       const xd = x < left ? left - x : Math.max(0, x - left - metrics.maxCols)
       if (xd > bestX) continue
-      const dy = mapDy(k, centre)
+      const dy = mapDy(k)
       const top = dy + colStartRow[k] * lineH
       const bottom = dy + colStartRow[k + 1] * lineH
       const yd = y < top ? top - y : Math.max(0, y - bottom)
@@ -1489,7 +1583,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function beginTileFade(next: number) {
-    focusSpan(rung, drawnCentre === 0)
+    holdCamera(next)
+    focusSpan(rung, true)
     const from = spanFrom
     const to = spanTo
     focusSpan(next, true)
@@ -1516,15 +1611,17 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       shotCtx.clearRect(previewBox[0] * dpr, previewBox[1] * dpr, previewBox[2] * dpr, previewBox[3] * dpr)
     }
     shotZoom = drawnZoom
+    shotCamX = drawnCamX
+    shotCamY = drawnCamY
     return true
   }
 
   function tileOut() {
-    return tileFade < 1 ? 1 - smooth(tileFade * 2) : 0
+    return tileFade < 1 ? 1 - smooth(tileFade) : 0
   }
 
   function tileIn() {
-    return tileFade < 1 ? smooth(tileFade * 2 - 1) : 1
+    return tileFade < 1 ? smooth(tileFade) : 1
   }
 
   function drawTileShot() {
@@ -1538,11 +1635,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (coreTo > coreFrom) {
       const { lineRow, lineCount, maxRow } = layout!
       const lineH = metrics.lineH
-      const origin = animPadY + animPanY
+      const origin = animPadY + animPanY + camY
       const top = pivot + (origin + lineRow[coreFrom] * lineH - pivot) * animZoom
       const bottom = pivot + (origin + (coreTo < lineCount ? lineRow[coreTo] : maxRow + 1) * lineH - pivot) * animZoom
-      const left = halfW + (animPadX - halfW) * animZoom - 16
-      const right = halfW + (animPadX + metrics.maxCols - halfW) * animZoom + 2
+      const left = halfW + (animPadX + camX - halfW) * animZoom - 16
+      const right = halfW + (animPadX + camX + metrics.maxCols - halfW) * animZoom + 2
       ctx.rect(left * dpr, top * dpr, (right - left) * dpr, (bottom - top) * dpr)
     }
     if (previewBox[2] > 0) ctx.rect(previewBox[0] * dpr, previewBox[1] * dpr, previewBox[2] * dpr, previewBox[3] * dpr)
@@ -1551,7 +1648,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const k = animZoom / shotZoom
     const px = halfW * dpr
     const py = pivot * dpr
-    ctx.setTransform(k, 0, 0, k, px - px * k, py - py * k)
+    ctx.setTransform(k, 0, 0, k, px - px * k + (camX - shotCamX) * animZoom * dpr, py - py * k + (camY - shotCamY) * animZoom * dpr)
     ctx.drawImage(tileShot!, 0, 0, tileShot!.width, tileShot!.height)
     ctx.restore()
   }
@@ -1665,19 +1762,18 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function drawColumns(focused: number | null) {
     const halfW = window.innerWidth / 2
-    const viewLeft = halfW - halfW / animZoom
-    const viewRight = halfW + halfW / animZoom
+    const viewLeft = halfW - halfW / animZoom - camX
+    const viewRight = halfW + halfW / animZoom - camX
     const top = renderState.viewTop - animPadY - animPanY
     const bottom = renderState.viewBottom - animPadY - animPanY
     const lineH = metrics.lineH
-    const centre = mapCentre()
     const fade = tileIn()
     const bounds = focused === null ? null : getSentenceRowBounds(focused)
     const focusK = focused === null ? -1 : focusColumn()
     for (let k = 0; k < colCount; k++) {
-      const dx = mapDx(k, centre)
+      const dx = mapDx(k)
       if (animPadX + dx > viewRight || animPadX + dx + metrics.maxCols < viewLeft) continue
-      const dy = mapDy(k, centre)
+      const dy = mapDy(k)
       const end = colStartLine[k + 1]
       const fromLine = firstLineAtRow(colStartLine[k], end, Math.floor((top - dy) / lineH) - 30)
       const toLine = firstLineAtRow(fromLine, end, Math.ceil((bottom - dy) / lineH) + 1)
@@ -1698,12 +1794,12 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const height = Math.max(size * 2, (bounds!.maxRow - bounds!.minRow + 1) * lineH)
       ctx.fillStyle = theme.link
       ctx.globalAlpha = fade
-      ctx.fillRect(animPadX + mapDx(k, centre) - size * 3, animPadY + animPanY + mapDy(k, centre) + (bounds!.minRow + bounds!.maxRow + 1) / 2 * lineH - height / 2, size, height)
+      ctx.fillRect(animPadX + mapDx(k) - size * 3, animPadY + animPanY + mapDy(k) + (bounds!.minRow + bounds!.maxRow + 1) / 2 * lineH - height / 2, size, height)
       if (hoverSentence >= 0 && hoverSentence !== focused && hoverCol >= 0) {
         const over = getSentenceRowBounds(hoverSentence)
         const overHeight = Math.max(size * 2, (over.maxRow - over.minRow + 1) * lineH)
         ctx.globalAlpha = 0.45 * fade
-        ctx.fillRect(animPadX + mapDx(hoverCol, centre) - size * 3, animPadY + animPanY + mapDy(hoverCol, centre) + (over.minRow + over.maxRow + 1) / 2 * lineH - overHeight / 2, size, overHeight)
+        ctx.fillRect(animPadX + mapDx(hoverCol) - size * 3, animPadY + animPanY + mapDy(hoverCol) + (over.minRow + over.maxRow + 1) / 2 * lineH - overHeight / 2, size, overHeight)
       }
       ctx.globalAlpha = 1
       ctx.fillStyle = theme.text
@@ -1821,9 +1917,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function drawStrip(textAlpha: number) {
     const reach = stripReach()
+    const middle = stripMiddle()
     const shown = enter * (1 - isolateAmount) * (tileIn())
     if (shown <= 0) return
-    for (let j = -reach; j <= reach; j++) {
+    for (let j = middle - reach; j <= middle + reach; j++) {
       if (j === 0) continue
       const fit = stripFit(j)
       if (fit > 0) drawStripColumn(j, textAlpha, fit * shown)
@@ -1923,13 +2020,12 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function drawColumnLabels() {
-    const centre = mapCentre()
-    if (centre <= 0) return
+    const fade = tileIn()
     const halfW = window.innerWidth / 2
     const lineH = metrics.lineH
     const focusRun = runOf(focusColumn())
     const hoverRun = hoverCol < 0 ? -1 : runOf(hoverCol)
-    const screenX = (k: number) => halfW + (animPadX + mapDx(k, centre) - halfW) * animZoom
+    const screenX = (k: number) => halfW + (animPadX + camX + mapDx(k) - halfW) * animZoom
     let hoverCut = false
     ctx.font = `11px ${fontFamily}`
     for (let run = 0; run < runCount; run++) {
@@ -1948,16 +2044,16 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         if (run === hoverRun) hoverCut = true
       }
       if (!text) continue
-      const y = pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + mapDy(k, centre) - pivotY()) * animZoom
-      ctx.globalAlpha = (run === focusRun ? 1 : 0.6) * centre * centre
+      const y = pivotY() + (animPadY + animPanY + camY + colStartRow[k] * lineH + mapDy(k) - pivotY()) * animZoom
+      ctx.globalAlpha = (run === focusRun ? 1 : 0.6) * fade
       ctx.fillText(text, x, y - 16)
     }
     if (hoverCut) {
       const k = runStartCol[hoverRun]
       const width = runFits[hoverRun]!.full + 12
       const x = Math.max(8, Math.min(window.innerWidth - width - 8, screenX(k) - 6))
-      const y = Math.max(8, pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + mapDy(k, centre) - pivotY()) * animZoom - 20)
-      ctx.globalAlpha = centre
+      const y = Math.max(8, pivotY() + (animPadY + animPanY + camY + colStartRow[k] * lineH + mapDy(k) - pivotY()) * animZoom - 20)
+      ctx.globalAlpha = fade
       ctx.clearRect(x, y, width, 18)
       ctx.fillText(runLabels[hoverRun], x + 6, y + 4)
     }
@@ -2198,8 +2294,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function sentenceAt(px: number, py: number): number | null {
     const words = visibleWords
-    const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX
-    const y = pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY
+    const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX - camX
+    const y = pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY - camY
     let best: Word | null = null
     let bestDistance = Infinity
     if (mapOn()) {
@@ -2538,11 +2634,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   function stripWordAt(px: number, py: number): Word | null {
     const words = visibleWords
     if (words.length === 0 || !laidOut()) return null
-    const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX
+    const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX - camX
     const strip = stripAt(x)
     if (strip === 0) return null
     const localX = x - strip * columnPitch()
-    const row = (pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY + strip * stripSpan()) / metrics.lineH
+    const row = (pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY - camY + strip * stripSpan()) / metrics.lineH
     const from = firstWordAtRow(0, words.length, Math.floor(row) - 2)
     const to = firstWordAtRow(from, words.length, Math.floor(row) + 1)
     ensureWords(from, to)
@@ -2581,7 +2677,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   const onPointerMove = (e: MouseEvent) => {
     canvas.style.cursor = linkUnder(e.offsetX, e.offsetY) ? 'pointer' : ''
-    const over = mapOn() ? mapColumnAt(window.innerWidth / 2 + (e.offsetX - window.innerWidth / 2) / animZoom - animPadX, pivotY() + (e.offsetY - pivotY()) / animZoom - animPadY - animPanY) : -1
+    const over = mapOn() ? mapColumnAt(window.innerWidth / 2 + (e.offsetX - window.innerWidth / 2) / animZoom - animPadX - camX, pivotY() + (e.offsetY - pivotY()) / animZoom - animPadY - animPanY - camY) : -1
     const local = animZoom < 1 && fontSize * animZoom < ZOOM_TEXT_FULL_PX ? sentenceAt(e.offsetX, e.offsetY) : null
     const sentence = local === null || local < 0 ? -1 : thread ? thread[local] : sentenceOffset + local
     if (over === hoverCol && sentence === hoverSentence) return
@@ -2647,7 +2743,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.save()
     ctx.translate(window.innerWidth / 2, pivotY())
     ctx.scale(animZoom, animZoom)
-    ctx.translate(-window.innerWidth / 2, -pivotY())
+    ctx.translate(camX - window.innerWidth / 2, camY - pivotY())
 
     if (mapOn()) {
       drawColumns(hoveredGlobal)
@@ -2663,7 +2759,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     if (shotLive && tileOut() > 0) drawTileShot()
     drawnZoom = animZoom
-    drawnCentre = mapCentre()
+    drawnCamX = camX
+    drawnCamY = camY
 
     if (enter < 1 && shot) {
       ctx.save()
