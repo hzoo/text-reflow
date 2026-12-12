@@ -1,6 +1,6 @@
 import { signal, computed, effect, batch } from '@preact/signals'
 import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, extractMetadata, type DocumentModel } from '../syntaxExploder/document'
-import { suggestWords, type Suggestions } from '../syntaxExploder/suggest'
+import { suggestSteps, type Suggestions } from '../syntaxExploder/suggest'
 import { type BeatId, type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
 import { migrateOldStorage, activeEntry$, library$, addStarterEntry } from './library'
@@ -271,9 +271,11 @@ export const suggestions$ = computed(() => {
   return suggestionCache.get(document$.value) ?? null
 })
 
-function whenIdle(fn: () => void) {
-  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 250 })
-  else setTimeout(fn, 0)
+const SUGGEST_SLICE_MS = 6
+
+function whenIdle(fn: (budget: number) => void) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(deadline => fn(Math.min(SUGGEST_SLICE_MS, deadline.timeRemaining())), { timeout: 250 })
+  else setTimeout(() => fn(SUGGEST_SLICE_MS), 0)
 }
 
 effect(() => {
@@ -281,12 +283,23 @@ effect(() => {
   const model = document$.value
   if (suggestionCache.has(model) || suggesting === model) return
   suggesting = model
-  whenIdle(() => {
+  const steps = suggestSteps(model)
+  const run = (budget: number) => {
     if (suggesting !== model) return
-    suggesting = null
-    suggestionCache.set(model, suggestWords(model))
-    suggestionsVersion$.value++
-  })
+    const until = performance.now() + budget
+    for (;;) {
+      const step = steps.next()
+      if (step.done) {
+        suggesting = null
+        suggestionCache.set(model, step.value)
+        suggestionsVersion$.value++
+        return
+      }
+      if (performance.now() >= until) break
+    }
+    whenIdle(run)
+  }
+  whenIdle(run)
 })
 
 export const sentenceCounts$ = computed(() => document$.value.sentenceCounts)
