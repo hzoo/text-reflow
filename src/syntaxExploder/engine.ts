@@ -48,6 +48,8 @@ function sameScope(a: LayoutScope, b: LayoutScope): boolean {
     && a.sentenceOffset === b.sentenceOffset && a.sentenceCount === b.sentenceCount
 }
 
+type SettledBars = { toLine: number; focusStart: number; focusEnd: number; path: Path2D; apart: number[] }
+
 export function columnGutter(maxCols: number) {
   return Math.max(64, maxCols * 0.12)
 }
@@ -269,6 +271,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let pieceTo = 0
   let pieceStrip = 0
   let lineRuns: string[] = []
+  const bars = new Map<number, SettledBars>()
+  let barsEpoch = -1
+  let barsThin = 0
   let lineRunsEpoch = -1
   const focusFade = new Map<number, number>()
   let wrapPin: { word: Word; x: number } | null = null
@@ -2002,6 +2007,31 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return best ? localOf(best.sentenceIndex) : null
   }
 
+  function settledBars(fromLine: number, toLine: number, thin: number, focus: { start: number; end: number }): SettledBars {
+    if (barsEpoch !== epoch || barsThin !== thin || bars.size > 256) {
+      bars.clear()
+      barsEpoch = epoch
+      barsThin = thin
+    }
+    const known = bars.get(fromLine)
+    if (known && known.toLine === toLine && known.focusStart === focus.start && known.focusEnd === focus.end) return known
+    const words = visibleWords
+    const { lineStart, lineRow, lineLeft, lineRight } = layout!
+    const lineH = metrics.lineH
+    const path = new Path2D()
+    const apart: number[] = []
+    for (let l = fromLine; l < toLine; l++) {
+      const a = lineStart[l]
+      const b = lineStart[l + 1]
+      const first = words[a]
+      if ((a < focus.end && b > focus.start) || (b - 1 > a && words[b - 1].imageUrl) || first.imageUrl || first.baseScale > SCALE_EPS) apart.push(l)
+      else path.rect(lineLeft[l], lineRow[l] * lineH + (lineH - thin) / 2, Math.max(1, lineRight[l] - lineLeft[l]), thin)
+    }
+    const made = { toLine, focusStart: focus.start, focusEnd: focus.end, path, apart }
+    bars.set(fromLine, made)
+    return made
+  }
+
   function drawSettledBars(fromLine: number, toLine: number, focused: number | null, alpha: number) {
     const words = visibleWords
     const { lineStart, lineRow, lineLeft, lineRight } = layout!
@@ -2009,8 +2039,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const thin = Math.min(lineH * 0.85, Math.max(lineH * 0.3, 0.8 / animZoom))
     const dimmed = hoveredSentenceGlobal() !== null && focusStyle !== 'none' ? 0.3 : 0.55
     const focus = focused === null ? NO_SPAN : sentenceSpan(focused)
+    const { path, apart } = settledBars(fromLine, toLine, thin, focus)
+    const x = animPadX
+    const y = animPadY + animPanY
     ctx.fillStyle = theme.text
-    for (let l = fromLine; l < toLine; l++) {
+    ctx.globalAlpha = alpha * dimmed
+    ctx.translate(x, y)
+    ctx.fill(path)
+    ctx.translate(-x, -y)
+    for (const l of apart) {
       const a = lineStart[l]
       const b = lineStart[l + 1]
       if ((a < focus.end && b > focus.start) || (b - 1 > a && words[b - 1].imageUrl)) {
@@ -2019,16 +2056,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         continue
       }
       const first = words[a]
-      const y = animPadY + animPanY + lineRow[l] * lineH
+      ctx.fillStyle = theme.text
       if (first.imageUrl) {
         ctx.globalAlpha = alpha * dimmed
-        ctx.fillRect(animPadX + lineLeft[l], y, first.imageW, first.imageH)
+        ctx.fillRect(x + lineLeft[l], y + lineRow[l] * lineH, first.imageW, first.imageH)
         continue
       }
-      const heading = first.baseScale > SCALE_EPS
-      const height = heading ? Math.min(lineH * 0.85, thin * 1.8) : thin
-      ctx.globalAlpha = alpha * (heading ? Math.min(1, dimmed * 1.8) : dimmed)
-      ctx.fillRect(animPadX + lineLeft[l], y + (lineH - height) / 2, Math.max(1, lineRight[l] - lineLeft[l]), height)
+      const height = Math.min(lineH * 0.85, thin * 1.8)
+      ctx.globalAlpha = alpha * Math.min(1, dimmed * 1.8)
+      ctx.fillRect(x + lineLeft[l], y + lineRow[l] * lineH + (lineH - height) / 2, Math.max(1, lineRight[l] - lineLeft[l]), height)
     }
     ctx.globalAlpha = 1
     ctx.fillStyle = theme.text
