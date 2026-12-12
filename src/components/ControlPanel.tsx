@@ -399,6 +399,7 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       ['⌫  ⇧⌫', 'Back to where you jumped from, or forward again'],
       ['X', 'Mark this sentence'],
       ['C', 'Copy this sentence'],
+      ['⇧C', 'Copy a link that opens here, for texts loaded from a link'],
       ['R  E', 'Start or end of the text'],
     ],
   },

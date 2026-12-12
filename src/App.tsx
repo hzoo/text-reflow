@@ -53,7 +53,9 @@ import {
   stepTargets,
   threadSentences$,
   flashCue,
+  arrival$,
 } from './state/signals'
+import { findAnchor } from './state/sentenceLink'
 import { NO_JUMPS, loadJumps, pushJump, saveJumps, stepJump, type JumpList } from './state/jumps'
 import { useEngineInput } from './hooks/useEngineInput'
 import { activeEntry$, library$ } from './state/library'
@@ -172,6 +174,19 @@ export function App({ engine }: AppProps) {
     unfoldThread()
     jumpsOf = untracked(() => activeEntry$.value?.id ?? null)
     jumps = loadJumps(jumpsOf, model.sentenceCount)
+  })
+
+  useSignalEffect(() => {
+    const arrival = arrival$.value
+    if (!arrival) return
+    void layoutVersion$.value
+    const model = document$.value
+    const engine = engineRef.current
+    if (activeEntry$.value?.source !== arrival.source || engine.getModel() !== model) return
+    untracked(() => {
+      arrival$.value = null
+      jumpTo(engine, findAnchor(model, arrival.anchor))
+    })
   })
 
   const isAtEnd = useComputed(() => {

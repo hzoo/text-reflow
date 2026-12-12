@@ -2,6 +2,7 @@ import { signal, computed, effect, batch } from '@preact/signals'
 import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, extractMetadata, type DocumentModel } from '../syntaxExploder/document'
 import { suggestSteps, type Suggestions } from '../syntaxExploder/suggest'
 import { NO_SEARCH, type SearchResult } from '../syntaxExploder/search'
+import { sentenceLink, type SentenceAnchor } from './sentenceLink'
 import { type BeatId, type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
 import { migrateOldStorage, activeEntry$, library$, addStarterEntry } from './library'
@@ -198,7 +199,7 @@ export type Thread = { of: 'none' } | { of: 'search' } | { of: 'marks'; sentence
 const NO_THREAD: Thread = { of: 'none' }
 const SEARCH_THREAD: Thread = { of: 'search' }
 export const thread$ = signal<Thread>(NO_THREAD)
-export type Cue = 'copied' | 'back' | 'forward'
+export type Cue = 'copied' | 'link copied' | 'back' | 'forward'
 export const cue$ = signal<Cue | null>(null)
 let cueTimer: ReturnType<typeof setTimeout> | undefined
 export function flashCue(cue: Cue) {
@@ -270,6 +271,14 @@ export function readingSentenceText(): string {
   const sentence = globalSentence$.peek()
   return sentence === null ? '' : sentenceText(document$.peek().wordsBySentence[sentence])
 }
+
+export function readingSentenceLink(): string {
+  const sentence = globalSentence$.peek()
+  const source = activeEntry$.peek()?.source
+  return sentence === null || !source ? '' : sentenceLink(location.origin, source, document$.peek(), sentence)
+}
+
+export const arrival$ = signal<{ source: string; anchor: SentenceAnchor } | null>(null)
 
 const suggestionCache = new WeakMap<DocumentModel, Suggestions>()
 const suggestionsVersion$ = signal(0)

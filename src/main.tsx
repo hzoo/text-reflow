@@ -3,6 +3,7 @@ import { render } from 'preact'
 import { batch } from '@preact/signals'
 import { App, applyEngineScope, MONO_FONT } from './App'
 import { fetchUrlToEntry, getBootUrl } from './state/library'
+import { splitSentenceAnchor } from './state/sentenceLink'
 import { createEngine } from './syntaxExploder/engine'
 import type { BeatId, FocusStyleId } from './syntaxExploder/experiments'
 import {
@@ -24,15 +25,20 @@ import {
   isMobile,
   liteMode$,
   READER_FONT,
+  arrival$,
 } from './state/signals'
 import { LiteApp } from './lite/LiteApp'
 
 window.addEventListener('pagehide', flushPrefs)
 
-const bootUrl = getBootUrl(location)
+const { hash: bootHash, anchor: bootAnchor } = splitSentenceAnchor(location.hash)
+const bootUrl = getBootUrl({ pathname: location.pathname, search: location.search, hash: bootHash })
 if (bootUrl) {
+  if (bootAnchor) {
+    arrival$.value = { source: bootUrl, anchor: bootAnchor }
+    history.replaceState(history.state, '', location.pathname + location.search + bootHash)
+  }
   fetchUrlToEntry(bootUrl, { showLoading: true }).catch(console.error)
-  // Keep the URL in the address bar for shareability
 }
 
 const root = document.querySelector<HTMLDivElement>('#app')!

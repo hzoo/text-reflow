@@ -12,6 +12,7 @@ import {
   toggleMark,
   stepTargets,
   readingSentenceText,
+  readingSentenceLink,
   flashCue,
   document$,
   openSearch,
@@ -118,8 +119,9 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (key === 'g') toggleThread()
         else if (key === 'x') toggleMark()
         else if (key === 'c') {
-          const text = readingSentenceText()
-          if (text) Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => flashCue('copied'), () => {})
+          const text = e.shiftKey ? readingSentenceLink() : readingSentenceText()
+          const cue = e.shiftKey ? 'link copied' : 'copied'
+          if (text) Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => flashCue(cue), () => {})
         }
         else if (key === 'f') engine.cycleFocusStyle()
         else if (key === 'v') deps.toggleViewMode()
