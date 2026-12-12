@@ -1263,6 +1263,27 @@ test('a click on a sentence in a side column reads it next and slides it into th
   })
 })
 
+test('a click on a link in a side column opens it, and a click beside it reads that sentence', () => {
+  const url = 'https://example.com/side'
+  const linked = Array.from({ length: 300 }, (_, i) => i === 220 ? `Line ${i} holds a [[link:${url}]]portal[[/link]] here.` : `Line ${i} holds a sentence.`).join('\n')
+  withCanvas(linked, ({ engine, flushFrame, focusSentence, resize, click, screenText, openedUrls }) => {
+    resize(2400, 600)
+    focusSentence(200)
+    for (let i = 0; i < 300; i++) flushFrame()
+    screenText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const link = screenText.find(entry => entry.text.startsWith('portal'))!
+    expect(link.x).toBeGreaterThan(1560 + 64)
+    click(link.x + 2, link.y + 4)
+    expect(openedUrls).toEqual([url])
+    expect(engine.getGlobalSentence()).toBe(200)
+    click(link.x - 40, link.y + 4)
+    expect(openedUrls).toEqual([url])
+    expect(engine.getGlobalSentence()).toBe(220)
+  })
+})
+
 test('an image that finishes loading leaves the lines of the paragraph being read as they were', () => {
   const paragraph = ['Rain', 'Wind', 'Snow', 'Fog', 'Hail', 'Sun', 'Frost', 'Mist', 'Dew', 'Ice', 'Heat', 'Cloud', 'Gale', 'Haze', 'Sleet', 'Smog'].map((name, i) => `${name} came a ${'x'.repeat(3 + (i * 7) % 11)} way over the ${'y'.repeat(2 + (i * 5) % 13)} hill and stayed.`).join(' ')
   withCanvas(`${paragraph}\n\n[[image:https://example.com/image.png]]Example[[/image]]\n\n${paragraph}`, ({ flushFrame, focusSentence, images, drawnText }) => {

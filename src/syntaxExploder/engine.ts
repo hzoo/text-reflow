@@ -2339,7 +2339,25 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.restore()
   }
 
-  const linkUnder = (x: number, y: number) => animZoom < 0.98 ? null : wordUnder(x, y)?.linkUrl ?? null
+  function stripWordAt(px: number, py: number): Word | null {
+    const words = visibleWords
+    if (words.length === 0 || !laidOut()) return null
+    const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX
+    const strip = stripAt(x)
+    if (strip === 0) return null
+    const localX = x - strip * columnPitch()
+    const row = (pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY + strip * stripSpan()) / metrics.lineH
+    const from = firstWordAtRow(0, words.length, Math.floor(row) - 2)
+    const to = firstWordAtRow(from, words.length, Math.floor(row) + 1)
+    ensureWords(from, to)
+    for (let i = from; i < to; i++) {
+      const w = words[i]
+      if (localX >= w.targetX && localX <= w.targetX + w.pixelWidth && row >= w.targetY && row <= w.targetY + wordRowSpan(w)) return w
+    }
+    return null
+  }
+
+  const linkUnder = (x: number, y: number) => animZoom < 0.98 ? null : (wordUnder(x, y) ?? stripWordAt(x, y))?.linkUrl ?? null
 
   const onClick = (e: MouseEvent) => {
     const link = linkUnder(e.offsetX, e.offsetY)
