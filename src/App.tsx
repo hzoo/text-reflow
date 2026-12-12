@@ -8,6 +8,7 @@ import { PasteToast } from './components/PasteToast'
 import { SearchBar } from './components/SearchBar'
 import { SectionSpine } from './components/SectionSpine'
 import { createEngine } from './syntaxExploder/engine'
+import { searchTerm } from './syntaxExploder/search'
 import { stripJinaPreamble, stripInlineMarkers } from './syntaxExploder/document'
 import {
   text$,
@@ -165,6 +166,7 @@ export function App({ engine }: AppProps) {
 
   useSignalEffect(() => {
     engineRef.current.onJump = rememberJump
+    engineRef.current.onWordPick = searchWord
     engineRef.current.onZoom = zoomedOut => { zoomedOut$.value = zoomedOut }
     const model = document$.value
     unfoldThread()
@@ -362,6 +364,16 @@ function pickSearch(engine: Engine, word: string) {
   if (searchQuery$.peek() === word) return findSearch(engine)
   findPending = true
   searchQuery$.value = word
+}
+
+function searchWord(text: string) {
+  const term = searchTerm(text)
+  if (!term) return
+  batch(() => {
+    const again = searchOpen$.peek() && searchQuery$.peek().trim().toLowerCase() === term
+    searchQuery$.value = again ? '' : term
+    searchOpen$.value = !again
+  })
 }
 
 function findSearch(engine: Engine) {

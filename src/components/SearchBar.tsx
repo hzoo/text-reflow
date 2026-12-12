@@ -9,11 +9,10 @@ export function SearchBar({ onStep, onPick }: { onStep: (direction: -1 | 1) => v
   const focusRequest = searchFocus$.value
 
   useEffect(() => {
-    if (open) {
-      input.current?.focus()
-      input.current?.select()
-    }
-  }, [open, focusRequest])
+    if (focusRequest === 0) return
+    input.current?.focus()
+    input.current?.select()
+  }, [focusRequest])
 
   if (!open) return null
 

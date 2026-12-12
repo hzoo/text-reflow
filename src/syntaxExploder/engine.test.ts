@@ -10,7 +10,9 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   resize: (width: number, height?: number) => void
   setMaxWidth: (width: number) => void
   focusSentence: (index: number) => void
-  click: (x: number, y: number) => void
+  click: (x: number, y: number, detail?: number) => void
+  doubleClick: (x: number, y: number) => void
+  runTimers: () => void
   move: (x: number, y: number) => void
   paintErrors: string[]
   paintCalls: () => number
@@ -40,7 +42,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   const saved: typeof matrix[] = []
   const frames = new Map<number, FrameRequestCallback>()
   const timers = new Map<number, () => void>()
-  const listeners = new Map<string, (event?: { offsetX: number; offsetY: number }) => void>()
+  const listeners = new Map<string, (event?: { offsetX: number; offsetY: number; detail?: number }) => void>()
   let nextFrameId = 0
   let nextTimerId = 0
   let clock = 1000
@@ -130,7 +132,17 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       },
       setMaxWidth: instance.setMaxWidth,
       focusSentence: (index) => instance.setSentence(index, { snap: true }),
-      click: (offsetX, offsetY) => listeners.get('click')?.({ offsetX, offsetY }),
+      click: (offsetX, offsetY, detail = 1) => listeners.get('click')?.({ offsetX, offsetY, detail }),
+      doubleClick: (offsetX, offsetY) => {
+        listeners.get('click')?.({ offsetX, offsetY, detail: 1 })
+        listeners.get('click')?.({ offsetX, offsetY, detail: 2 })
+        listeners.get('dblclick')?.({ offsetX, offsetY, detail: 2 })
+      },
+      runTimers: () => {
+        const pending = [...timers.values()]
+        timers.clear()
+        for (const fn of pending) fn()
+      },
       move: (offsetX, offsetY) => listeners.get('mousemove')?.({ offsetX, offsetY }),
       paintErrors,
       paintCalls: () => paintCalls,
@@ -1335,5 +1347,48 @@ test('gathering a near match holds every sentence of each place, and the marks c
     bars.length = 0
     flushFrame()
     expect(bars.length).toBeGreaterThanOrEqual(4)
+  })
+})
+
+test('a double-click on a word hands over that word and leaves the sentence being read where it was', () => {
+  const source = Array.from({ length: 30 }, (_, index) => `Line ${index} holds a sentence.`).join('\n')
+  withCanvas(source, ({ engine, flushFrame, click, doubleClick, runTimers, pendingTimers, drawnText }) => {
+    const picked: string[] = []
+    const jumps: number[] = []
+    const focused: Array<number | null> = []
+    engine.onWordPick = (text) => picked.push(text)
+    engine.onJump = (from) => jumps.push(from)
+    flushFrame()
+    const target = drawnText.filter(entry => entry.text === 'holds ')[4]
+    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
+    doubleClick(target.x + 2, target.y + 4)
+    runTimers()
+    expect(picked).toEqual(['holds '])
+    expect(engine.getGlobalSentence()).toBe(0)
+    expect(focused).toEqual([])
+    expect(jumps).toEqual([])
+
+    click(target.x + 2, target.y + 4)
+    expect(engine.getGlobalSentence()).toBe(0)
+    expect(pendingTimers()).toBe(1)
+    runTimers()
+    expect(engine.getGlobalSentence()).toBe(4)
+    expect(jumps).toEqual([0])
+    expect(picked).toEqual(['holds '])
+  })
+})
+
+test('a double-click on a link opens it once', () => {
+  const url = 'https://example.com/once'
+  withCanvas(`Start here. A [[link:${url}]]portal[[/link]] waits.`, ({ engine, flushFrame, doubleClick, runTimers, drawnText, openedUrls }) => {
+    const picked: string[] = []
+    engine.onWordPick = (text) => picked.push(text)
+    flushFrame()
+    const link = drawnText.find(entry => entry.text.startsWith('portal'))!
+    doubleClick(link.x + 2, link.y + 4)
+    runTimers()
+    expect(openedUrls).toEqual([url])
+    expect(picked).toEqual(['portal '])
+    expect(engine.getGlobalSentence()).toBe(0)
   })
 })

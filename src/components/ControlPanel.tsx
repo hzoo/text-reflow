@@ -406,6 +406,7 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
     title: 'Find',
     rows: [
       ['/  ⌘F', 'Find in the text'],
+      ['Double-click', 'Find that word; again to stop'],
       ['Enter  N', 'Next match, or next mark'],
       ['⇧Enter  ⇧N', 'Previous match, or previous mark'],
       ['G', 'Gather the matches, or your marks; Esc to unfold'],
