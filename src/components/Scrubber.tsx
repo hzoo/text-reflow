@@ -1,6 +1,7 @@
 import { useScrubber } from '../hooks/useScrubber'
 
 interface ScrubberProps {
+  label: string
   min: number
   max: number
   step: number
@@ -9,7 +10,7 @@ interface ScrubberProps {
   onChange: (v: number) => void
 }
 
-export function Scrubber({ min, max, step, value, defaultValue, onChange }: ScrubberProps) {
+export function Scrubber({ label, min, max, step, value, defaultValue, onChange }: ScrubberProps) {
   const { onPointerDown, active } = useScrubber({
     min,
     max,
@@ -22,11 +23,16 @@ export function Scrubber({ min, max, step, value, defaultValue, onChange }: Scru
   const displayValue = step < 1 ? value.toFixed(1) : String(Math.round(value))
 
   return (
-    <div 
+    <div
+      role="slider"
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={Math.round(value)}
       onPointerDown={onPointerDown}
       class={`
         group flex items-center gap-2.5 h-8 px-3 rounded-full
-        bg-btn-bg/60 hover:bg-btn-bg/90 cursor-ew-resize select-none touch-none transition-all
+        bg-btn-bg hover:bg-btn-hover cursor-ew-resize select-none touch-none transition-all
         ${active ? 'bg-btn-bg shadow-md scale-105' : ''}
       `}
     >
@@ -36,7 +42,7 @@ export function Scrubber({ min, max, step, value, defaultValue, onChange }: Scru
       `}>
         {displayValue}
       </span>
-      <div class="flex-1 h-[3px] bg-accent/15 relative rounded-full overflow-hidden">
+      <div class="flex-1 h-[3px] relative rounded-full overflow-hidden" style={{ background: 'color-mix(in srgb, var(--color-accent) 15%, transparent)' }}>
         <div 
           class="absolute inset-y-0 left-0 bg-accent transition-all duration-75" 
           style={{ width: `${((value - min) / (max - min)) * 100}%` }}

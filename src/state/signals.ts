@@ -116,7 +116,7 @@ export const text$ = computed(() => activeEntry$.value?.content ?? DEFAULT_TEXT)
 if (library$.value.length === 0) loadDefaultText()
 export const currentPara$ = signal(0)
 export const controlsOpen$ = signal(false)
-export const activeTab$ = signal<TabId>('style')
+export const activeTab$ = signal<TabId>(typeof window !== 'undefined' && isMobile() && prefs.liteMode ? 'style' : 'library')
 export const markdownMode$ = computed(() => activeEntry$.value?.isMarkdown ?? false)
 
 export const debug$ = signal(false)

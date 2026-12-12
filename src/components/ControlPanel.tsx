@@ -1,22 +1,11 @@
 import { useRef } from 'preact/hooks'
-import { 
-  controlsOpen$, 
-  activeTab$, 
+import {
+  controlsOpen$,
+  activeTab$,
   type TabId,
-  focusStyle$,
-  viewMode$,
-  setViewMode,
-  fontSize$,
-  maxWidth$,
-  chosenWidth$,
   flushPrefs,
-  fullPush$,
-  fontSizing$,
-  setManualFontSize,
-  toggleAutoFont,
   debug$,
   READER_FONT,
-  READER_WIDTH,
   isMobile,
   liteMode$,
   liteVariant$,
@@ -24,9 +13,7 @@ import {
   litePosterAlign$,
 } from '../state/signals'
 import { library$, activeId$, setActive, deleteEntry, fetchUrlToEntry } from '../state/library'
-import { FocusPicker } from './FocusPicker'
-import { ViewPicker } from './ViewPicker'
-import { Scrubber } from './Scrubber'
+import { StyleBand } from './StyleBand'
 import { Button } from './Button'
 
 export function ControlPanel() {
@@ -34,7 +21,7 @@ export function ControlPanel() {
   const activeTab = activeTab$.value
   const urlRef = useRef<HTMLInputElement>(null)
   const mobile = isMobile()
-  const showFooter = !mobile
+  const lite = mobile && liteMode$.value
 
   const handleLoadUrl = async () => {
     const input = urlRef.current
@@ -54,6 +41,7 @@ export function ControlPanel() {
   if (!isOpen) {
     return (
       <button
+        aria-label="Menu"
         onClick={() => { controlsOpen$.value = true }}
         class={`
           fixed z-50 w-11 h-11 rounded-full 
@@ -71,6 +59,17 @@ export function ControlPanel() {
     )
   }
 
+  const close = (
+    <button
+      type="button"
+      aria-label="Close"
+      onClick={() => { controlsOpen$.value = false }}
+      class="w-8 h-8 mr-2 flex items-center justify-center text-muted hover:text-accent transition-colors text-lg"
+    >
+      ×
+    </button>
+  )
+
   return (
     <>
       <div 
@@ -82,48 +81,45 @@ export function ControlPanel() {
         class={`
           fixed z-50 flex flex-col
           bg-hud-bg border border-hud-border shadow-hud
-          transition-all duration-300 ease-out
           ${mobile 
             ? 'bottom-0 left-0 right-0 rounded-t-[32px] max-h-[85vh]' 
-            : 'top-8 right-8 w-[360px] rounded-[32px] max-h-[calc(100vh-64px)]'}
+            : 'top-8 right-8 w-[360px] rounded-[28px] max-h-[calc(100vh-64px)]'}
         `}
       >
-        {/* Tab Header */}
-        <div class="flex items-center justify-between p-3 border-b border-hud-border/5">
-          <div class="flex gap-2 p-1 ml-1">
-            <TabButton id="style" label="Style" />
-            <TabButton id="library" label="Library" />
-            {!mobile && <TabButton id="keys" label="Keys" />}
-          </div>
-          <button 
-            onClick={() => { controlsOpen$.value = false }}
-            class="w-8 h-8 mr-2 flex items-center justify-center text-muted hover:text-accent transition-colors text-lg"
-          >
-            ×
-          </button>
-        </div>
-
-        {/* Content */}
-        <div class={`flex-1 overflow-auto custom-scrollbar ${mobile ? 'p-5 pt-4' : 'p-6'}`}>
-          {activeTab === 'style' && <StyleTab />}
-          {activeTab === 'library' && <HistoryTab urlRef={urlRef} onLoadUrl={handleLoadUrl} />}
-          {activeTab === 'keys' && <KeysTab />}
-        </div>
-
-        {showFooter && (
-          <div class="p-4 border-t border-hud-border/5 flex items-center justify-between px-6 bg-btn-bg/10">
-            <div class="flex gap-4">
-              <FooterToggle 
-                label="Space around focus" 
-                active={fullPush$.value} 
-                onClick={() => { fullPush$.value = !fullPush$.value }} 
-              />
+        {lite ? (
+          <div class="flex items-center justify-between p-3 border-b border-hud-border/5">
+            <div class="flex gap-2 p-1 ml-1">
+              <TabButton id="style" label="Style" />
+              <TabButton id="library" label="Library" />
             </div>
-            <div class="text-[11px] text-muted font-medium">
-              ? keys · esc close
-            </div>
+            {close}
           </div>
+        ) : (
+          <>
+            <StyleBand />
+            <div class="flex items-center justify-between px-6 pb-2 border-b border-hud-border">
+              <div class="flex gap-1">
+                <TabButton id="library" label="Library" />
+                {!mobile && <TabButton id="keys" label="Keys" />}
+              </div>
+              {mobile && (
+                <button
+                  type="button"
+                  onClick={() => { liteMode$.value = true; flushPrefs(); location.reload() }}
+                  class="h-8 px-3 rounded-full text-[12px] font-bold text-muted hover:text-accent hover:bg-btn-hover transition-colors"
+                >
+                  Phone view
+                </button>
+              )}
+            </div>
+          </>
         )}
+
+        <div class={`flex-1 min-h-0 overflow-auto custom-scrollbar ${mobile ? 'p-5 pt-4' : 'px-6 pt-4 pb-6'}`}>
+          {lite && activeTab === 'style' && <LiteStyleTab />}
+          {activeTab === 'library' && <HistoryTab urlRef={urlRef} onLoadUrl={handleLoadUrl} />}
+          {activeTab === 'keys' && <div class="h-[440px]"><KeysTab /></div>}
+        </div>
       </div>
     </>
   )
@@ -135,73 +131,15 @@ function TabButton({ id, label }: { id: TabId; label: string }) {
     <button
       onClick={() => { activeTab$.value = id }}
       class={`
-        px-5 py-1.5 rounded-full text-[14px] font-bold transition-all duration-200
+        px-4 py-1 rounded-full text-[14px] font-bold transition-colors duration-200
         ${active 
-          ? 'bg-accent text-bg shadow-md scale-[0.98]' 
+          ? 'bg-accent text-bg shadow-sm' 
           : 'text-muted hover:text-accent hover:bg-btn-bg/60'}
       `}
       style={{ fontFamily: READER_FONT }}
     >
       {label}
     </button>
-  )
-}
-
-function StyleTab() {
-  const mobileLite = isMobile() && liteMode$.value
-
-  if (mobileLite) {
-    return <LiteStyleTab />
-  }
-
-  return (
-    <div class="flex flex-col gap-6">
-      {isMobile() && (
-        <Button
-          onClick={() => { liteMode$.value = true; flushPrefs(); location.reload() }}
-          class="max-sm:min-h-11 max-sm:text-[13px]"
-        >
-          Back to phone view
-        </Button>
-      )}
-      <section class="flex flex-col gap-2">
-        <Label kbd="V">Show</Label>
-        <div class="bg-btn-bg/80 p-1.5 rounded-xl border border-hud-border/10 shadow-inset">
-          <ViewPicker value={viewMode$.value} onChange={setViewMode} />
-        </div>
-      </section>
-
-      <section class="flex flex-col gap-2">
-        <Label kbd="F">Focus</Label>
-        <div class="bg-btn-bg/80 p-1.5 rounded-xl border border-hud-border/10 shadow-inset">
-          <FocusPicker value={focusStyle$.value} onChange={(v) => { focusStyle$.value = v }} />
-        </div>
-      </section>
-
-      <section class="grid grid-cols-[1fr_1fr_auto] gap-4 items-end">
-        <ScrubberGroup label="Size" kbd="− +">
-          <Scrubber min={10} max={128} step={1} value={fontSize$.value} defaultValue={24} onChange={setManualFontSize} />
-        </ScrubberGroup>
-        <ScrubberGroup label="Width">
-          <Scrubber min={200} max={Math.max(800, Math.ceil(window.innerWidth / 50) * 50)} step={20} value={maxWidth$.value} defaultValue={READER_WIDTH} onChange={(v) => { chosenWidth$.value = v }} />
-        </ScrubberGroup>
-        <div class="flex flex-col gap-2 items-center">
-          <span class="text-[11px] font-bold text-muted/80 text-center italic" style={{ fontFamily: READER_FONT }}>Fit</span>
-          <button
-            onClick={toggleAutoFont}
-            class={`w-10 h-8 rounded-full border-2 transition-all flex items-center justify-center ${
-              fontSizing$.value.kind === 'auto'
-                ? 'bg-accent border-accent text-bg shadow-md'
-                : 'bg-btn-bg border-hud-border text-muted hover:border-accent/30 shadow-inset'
-            }`}
-            title="Pick the largest size that fits the screen"
-          >
-            <div class={`w-2.5 h-2.5 rounded-full transition-all ${fontSizing$.value.kind === 'auto' ? 'bg-bg' : 'bg-muted/30'}`} />
-          </button>
-        </div>
-      </section>
-
-    </div>
   )
 }
 
@@ -448,41 +386,10 @@ function Label({ children, kbd }: { children: any; kbd?: string }) {
   )
 }
 
-function ScrubberGroup({ label, children, kbd }: { label: string; children: any; kbd?: string }) {
-  return (
-    <div class="flex flex-col gap-2 flex-1">
-      <div class={`flex items-center gap-1.5 px-0.5 justify-center`}>
-        <span class="text-[12px] font-bold text-accent italic opacity-70" style={{ fontFamily: READER_FONT }}>{label}</span>
-        {kbd && (
-          <span class="text-[10px] font-mono text-accent/70 bg-btn-bg px-1.5 py-0.5 rounded">{kbd}</span>
-        )}
-      </div>
-      {children}
-    </div>
-  )
-}
-
 function SegmentRow({ children }: { children: any }) {
   return (
     <div class="flex gap-2">
       {children}
     </div>
-  )
-}
-
-function FooterToggle({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button 
-      onClick={onClick}
-      class={`
-        flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-all duration-200
-        ${active 
-          ? 'bg-accent text-bg shadow-md scale-[0.98]' 
-          : 'text-accent/70 hover:text-accent bg-btn-bg hover:bg-btn-hover/80'}
-      `}
-      style={{ fontFamily: READER_FONT }}
-    >
-      {label}
-    </button>
   )
 }

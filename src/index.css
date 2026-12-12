@@ -118,3 +118,43 @@ canvas {
   from { opacity: 0; transform: translate(-50%, -8px); }
   to { opacity: 1; transform: translate(-50%, 0); }
 }
+
+.mini svg * { transform-box: view-box; }
+.mini-show-above, .mini-show-below { opacity: 0; }
+.mini-show-above { animation: mini-show-above 3.2s ease-in-out infinite; }
+.mini-show-below { animation: mini-show-below 3.2s ease-in-out infinite; }
+.mini-part-above { animation: mini-part-above 3.2s ease-in-out infinite; }
+.mini-part-below { animation: mini-part-below 3.2s ease-in-out infinite; }
+.mini-fit-text { transform-origin: 4.5px 5px; animation: mini-fit 3.2s ease-in-out infinite; }
+.mini-mark { fill: #4f46e5; }
+.is-pressed .mini-mark { fill: #a5b4fc; }
+
+@media (prefers-color-scheme: dark) {
+  .mini-mark { fill: #818cf8; }
+  .is-pressed .mini-mark { fill: #4f46e5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mini svg * { animation: none !important; }
+}
+
+@keyframes mini-show-above {
+  0%, 15%, 90%, 100% { opacity: 1; transform: none; }
+  40%, 65% { opacity: 0; transform: translateY(3px); }
+}
+@keyframes mini-show-below {
+  0%, 15%, 90%, 100% { opacity: 1; transform: none; }
+  40%, 65% { opacity: 0; transform: translateY(-3px); }
+}
+@keyframes mini-part-above {
+  0%, 15%, 90%, 100% { transform: translateY(1.5px); }
+  40%, 65% { transform: none; }
+}
+@keyframes mini-part-below {
+  0%, 15%, 90%, 100% { transform: translateY(-1.5px); }
+  40%, 65% { transform: none; }
+}
+@keyframes mini-fit {
+  0%, 15%, 90%, 100% { transform: scale(0.55); }
+  40%, 65% { transform: none; }
+}
