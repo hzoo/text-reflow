@@ -28,7 +28,6 @@ export type FlowParams = {
   spaceW: number
   lineH: number
   maxWidth: number
-  indentShare: number
   paragraphBreakRows: number
   gapRows: number
   pin?: { index: number; x: number }
@@ -39,7 +38,6 @@ export type FlowLayout = {
   blockCount: number
   blockRow: Int32Array
   blockX: Float64Array
-  blockIndent: Float64Array
   lineCount: number
   lineStart: Int32Array
   lineRow: Int32Array
@@ -126,7 +124,6 @@ function emptyLayout(): FlowLayout {
     blockCount: 0,
     blockRow: new Int32Array(0),
     blockX: new Float64Array(0),
-    blockIndent: new Float64Array(0),
     lineCount: 0,
     lineStart: new Int32Array(0),
     lineRow: new Int32Array(0),
@@ -147,7 +144,6 @@ function prepare(flow: Flow, reuse: FlowLayout | undefined): FlowLayout {
   if (out.blockRow.length < blocks) {
     out.blockRow = new Int32Array(blocks)
     out.blockX = new Float64Array(blocks)
-    out.blockIndent = new Float64Array(blocks)
   }
   const lines = flow.count + 1
   if (out.lineStart.length < lines) {
@@ -181,9 +177,8 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
   const out = prepare(flow, reuse)
   const { words, count, widthId, flags, breakRows, blockStart, scales, idCount, idScale, idTail } = flow
   const { unitWidths, fontSize, spaceW, lineH, paragraphBreakRows, gapRows } = p
-  const { blockRow, blockX, blockIndent, lineStart, lineRow, lineLeft, lineRight, idWidth, idAdvance, scalePx } = out
+  const { blockRow, blockX, lineStart, lineRow, lineLeft, lineRight, idWidth, idAdvance, scalePx } = out
   const maxWidth = layoutWidth(p)
-  const maxIndent = Math.floor(maxWidth * p.indentShare)
 
   for (let s = 0; s < scales.length; s++) scalePx[s] = Math.max(1, Math.round(fontSize * scales[s]))
   for (let id = 0; id < idCount; id++) {
@@ -212,7 +207,6 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
 
   let row = 0
   let x = 0
-  let indent = 0
   let maxRow = 0
   let block = 0
   let lines = 0
@@ -223,15 +217,14 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
   for (let i = 0; i < count; i++) {
     let first = i === blockStart[block]
     if (i === pinFrom) {
-      const left = indent
-      let room = Math.max(left, pinX) - left
+      let room = Math.max(0, pinX)
       let line = 0
       let onLine = 0
       for (let j = pinIndex - 1; j >= pinFrom; j--) {
         const width = idAdvance[widthId[j]]
         if (width > room && (onLine > 0 || line === 0)) {
           line++
-          room = maxWidth - left
+          room = maxWidth
           onLine = 0
         }
         lineStart[lines + j - pinFrom] = line
@@ -240,12 +233,12 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
       }
       const base = lines
       let runLine = -1
-      let runX = left
+      let runX = 0
       for (let j = pinFrom; j < pinIndex; j++) {
         const l = lineStart[base + j - pinFrom]
         if (l !== runLine) {
           runLine = l
-          runX = left
+          runX = 0
         }
         const runRow = row + line - l
         if (runRow !== openRow) {
@@ -262,13 +255,12 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
       }
       if (first) {
         blockRow[block] = row
-        blockX[block] = left
-        blockIndent[block] = indent
+        blockX[block] = 0
         block++
         first = false
       }
       row += line
-      x = Math.max(left, pinX)
+      x = Math.max(0, pinX)
       i = pinIndex
     }
 
@@ -286,16 +278,14 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
       if (f & BREAK) rows = breakRows[i]
     }
 
-    if (x === 0) x = indent
     if (x > 0 && x + width > maxWidth) {
       row++
-      x = indent
+      x = 0
     }
 
     if (first) {
       blockRow[block] = row
       blockX[block] = x
-      blockIndent[block] = indent
       block++
     }
     if (row !== openRow) {
@@ -319,7 +309,6 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
     if (rows > 0) {
       row += rows
       x = 0
-      if ((f & IMAGE) === 0) indent = indent === 0 ? maxIndent : 0
     }
   }
 
@@ -343,25 +332,22 @@ export function placeBlock(flow: Flow, layout: FlowLayout, p: FlowParams, block:
   const { idWidth, idAdvance, pinFrom, pinIndex, pinX } = layout
   const { paragraphBreakRows, gapRows } = p
   const maxWidth = layoutWidth(p)
-  const maxIndent = Math.floor(maxWidth * p.indentShare)
   const start = flow.blockStart[block]
   const end = flow.blockStart[block + 1]
   let row = layout.blockRow[block]
   let x = layout.blockX[block]
-  let indent = layout.blockIndent[block]
 
   for (let i = start; i < end; i++) {
     let wrap = i !== start
     if (i === pinFrom) {
-      const left = indent
-      let room = Math.max(left, pinX) - left
+      let room = Math.max(0, pinX)
       let line = 0
       let onLine = 0
       for (let j = pinIndex - 1; j >= pinFrom; j--) {
         const width = idAdvance[widthId[j]]
         if (width > room && (onLine > 0 || line === 0)) {
           line++
-          room = maxWidth - left
+          room = maxWidth
           onLine = 0
         }
         words[j].targetY = line
@@ -369,13 +355,13 @@ export function placeBlock(flow: Flow, layout: FlowLayout, p: FlowParams, block:
         onLine++
       }
       let runLine = -1
-      let runX = left
+      let runX = 0
       for (let j = pinFrom; j < pinIndex; j++) {
         const w = words[j]
         const l = w.targetY
         if (l !== runLine) {
           runLine = l
-          runX = left
+          runX = 0
         }
         const id = widthId[j]
         w.pixelWidth = idWidth[id]
@@ -384,7 +370,7 @@ export function placeBlock(flow: Flow, layout: FlowLayout, p: FlowParams, block:
         runX += idAdvance[id]
       }
       row += line
-      x = Math.max(left, pinX)
+      x = Math.max(0, pinX)
       i = pinIndex
       wrap = true
     }
@@ -403,12 +389,9 @@ export function placeBlock(flow: Flow, layout: FlowLayout, p: FlowParams, block:
       if (f & BREAK) rows = breakRows[i]
     }
 
-    if (wrap) {
-      if (x === 0) x = indent
-      if (x > 0 && x + width > maxWidth) {
-        row++
-        x = indent
-      }
+    if (wrap && x > 0 && x + width > maxWidth) {
+      row++
+      x = 0
     }
 
     w.targetX = Math.round(x)
@@ -420,7 +403,6 @@ export function placeBlock(flow: Flow, layout: FlowLayout, p: FlowParams, block:
     if (rows > 0) {
       row += rows
       x = 0
-      if ((f & IMAGE) === 0) indent = indent === 0 ? maxIndent : 0
     }
   }
 }

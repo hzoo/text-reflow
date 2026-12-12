@@ -97,9 +97,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       if (e.repeat && !steps) return
 
       engine.batch(() => {
-        if (key === '1') engine.setBeat('reader')
-        else if (key === '2') engine.setBeat('ladder')
-        else if (e.key === 'ArrowDown' || key === 'j' || (key === ' ' && !e.shiftKey)) {
+        if (e.key === 'ArrowDown' || key === 'j' || (key === ' ' && !e.shiftKey)) {
           e.preventDefault()
           if (engine.inMap()) deps.jumpParagraph(engine, 1)
           else stepNextSentence()

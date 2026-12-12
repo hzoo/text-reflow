@@ -24,7 +24,6 @@ import {
   isMobile,
   fullPush$,
   fontSizing$,
-  beat$,
   focusStyle$,
   moveSpeed$,
   panSpeed$,
@@ -114,7 +113,6 @@ export function App({ engine }: AppProps) {
     // Commit layout properties
     engine.commit({
       debug: debug$.value,
-      beat: beat$.value,
       fontSizing: fontSizing$.value,
       maxContentWidth: maxWidth$.value,
     })

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseText, SAMPLE_TEXTS } from './document'
-import { layoutReaderPixels, layoutLadderPixels } from './layouts'
+import { layoutReaderPixels } from './layouts'
 import type { LayoutResult, Metrics } from './experiments'
 
 const defaultMetrics: Metrics = {
@@ -31,12 +31,6 @@ function applyReader(text: string, metrics: Metrics, paragraphBreakRows = 0): { 
   return { layout: readLayout(doc.words), result, doc }
 }
 
-function applyLadder(text: string, metrics: Metrics, paragraphBreakRows = 0): { layout: Map<string, WordPos>; result: LayoutResult; doc: ReturnType<typeof parseText> } {
-  const doc = parseText(text)
-  const result = layoutLadderPixels({ model: doc, metrics, paragraphBreakRows })
-  return { layout: readLayout(doc.words), result, doc }
-}
-
 describe('layoutReaderPixels', () => {
   test('places all words', () => {
     const { layout, doc } = applyReader('Hello world test', defaultMetrics)
@@ -63,27 +57,9 @@ describe('layoutReaderPixels', () => {
   })
 })
 
-describe('layoutLadderPixels', () => {
-  test('places all words', () => {
-    const { layout, doc } = applyLadder('First sentence. Second sentence.', defaultMetrics)
-    expect(layout.size).toBe(doc.words.length)
-  })
-
-  test('indents subsequent paragraphs or wraps', () => {
-    const { layout } = applyLadder('First. Second. Third.', defaultMetrics)
-    // Ladder logic: x resets to 0 or indent based on paragraph breaks or wrap
-    // We just verify it produces valid coordinates
-    for (const pos of layout.values()) {
-      expect(pos.col).toBeGreaterThanOrEqual(0)
-      expect(pos.row).toBeGreaterThanOrEqual(0)
-    }
-  })
-})
-
 describe('layout edge cases', () => {
   test('empty document → empty map', () => {
     expect(applyReader('', defaultMetrics).layout.size).toBe(0)
-    expect(applyLadder('', defaultMetrics).layout.size).toBe(0)
   })
 
   test('breakAfter inserts row gap', () => {
@@ -95,39 +71,22 @@ describe('layout edge cases', () => {
     const layout = readLayout(doc.words)
     expect(layout.get('w1')?.row).toBe(1)
   })
-
-  test('ladder indent toggles on paragraph boundaries', () => {
-    const doc = parseText('first second third')
-    doc.words.forEach((w, i) => { w.pixelWidth = 20; w.paragraphIndex = i })
-    layoutLadderPixels({ model: doc, metrics: defaultMetrics, paragraphBreakRows: 1 })
-    const layout = readLayout(doc.words)
-    expect(layout.get('w0')?.col).toBe(0)
-    expect(layout.get('w1')!.col).toBeGreaterThan(0)
-    expect(layout.get('w2')?.col).toBe(0)
-  })
 })
 
-describe('all layouts with sample texts', () => {
-  const layouts = [
-    { name: 'reader', fn: layoutReaderPixels },
-    { name: 'ladder', fn: layoutLadderPixels },
-  ]
-
+describe('reader layout with sample texts', () => {
   for (const [textName, text] of Object.entries(SAMPLE_TEXTS)) {
-    for (const { name, fn } of layouts) {
-      test(`${name} handles ${textName}`, () => {
-        const doc = parseText(text)
-        const result = fn({ model: doc, metrics: defaultMetrics })
-        const layout = readLayout(doc.words)
+    test(`handles ${textName}`, () => {
+      const doc = parseText(text)
+      const result = layoutReaderPixels({ model: doc, metrics: defaultMetrics })
+      const layout = readLayout(doc.words)
 
-        expect(layout.size).toBe(doc.words.length)
-        expect(result.maxRow).toBeGreaterThanOrEqual(0)
+      expect(layout.size).toBe(doc.words.length)
+      expect(result.maxRow).toBeGreaterThanOrEqual(0)
 
-        for (const pos of layout.values()) {
-          expect(pos.col).toBeGreaterThanOrEqual(0)
-          expect(pos.row).toBeGreaterThanOrEqual(0)
-        }
-      })
-    }
+      for (const pos of layout.values()) {
+        expect(pos.col).toBeGreaterThanOrEqual(0)
+        expect(pos.row).toBeGreaterThanOrEqual(0)
+      }
+    })
   }
 })

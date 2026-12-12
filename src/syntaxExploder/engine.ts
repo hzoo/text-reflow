@@ -1,4 +1,4 @@
-import type { BeatId, FocusStyleId, Metrics } from './experiments'
+import type { FocusStyleId, Metrics } from './experiments'
 import { createRenderer, type CanvasTheme } from './engine-render'
 import { blockOfRow, blockOfWord, buildFlow, lineAtRow, measureFlow, placeBlock, type Flow, type FlowLayout, type FlowParams } from './flow'
 import type { DocumentModel, Word } from './document'
@@ -28,7 +28,6 @@ type EngineStateUpdate = {
   fontFamily?: string
   maxContentWidth?: number
   fontSizing?: FontSizing
-  beat?: BeatId
   bottomReserve?: number
   debug?: boolean
 }
@@ -62,7 +61,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   let running = false
   let destroyed = false
-  let beat: BeatId = 'reader'
   let focusStyle: FocusStyleId = 'gray'
   let debug = false
 
@@ -102,7 +100,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
   const handleColorSchemeChange = () => applyTheme()
 
-  let onStateChange: ((beat: BeatId, focusStyle: FocusStyleId, sentence: number | null, total: number) => void) | null = null
+  let onStateChange: ((focusStyle: FocusStyleId, sentence: number | null, total: number) => void) | null = null
   let     onLayout: (() => void) | null = null
   let lastLayoutNotify = 0
   const LAYOUT_NOTIFY_THROTTLE = 200 // ms
@@ -173,7 +171,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       stateDirty = true
       return
     }
-    onStateChange?.(beat, focusStyle, hoveredSentence, sentenceCountInScope)
+    onStateChange?.(focusStyle, hoveredSentence, sentenceCountInScope)
     stateDirty = false
   }
 
@@ -512,7 +510,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       spaceW: metrics.spaceW,
       lineH: metrics.lineH,
       maxWidth: metrics.maxCols,
-      indentShare: beat === 'ladder' ? 0.18 : 0,
       paragraphBreakRows,
       gapRows: thread ? THREAD_GAP_ROWS : 0,
       pin: layoutPin(),
@@ -998,12 +995,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
           shouldAnchor = true
         }
       }
-    }
-
-    if (update.beat && update.beat !== beat) {
-      beat = update.beat
-      needsLayout = true
-      shouldAnchor = true
     }
 
     if (update.bottomReserve !== undefined && update.bottomReserve !== bottomReserve) {
@@ -2798,10 +2789,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     requestFrame()
   }
 
-  function setBeat(next: BeatId) {
-    commit({ beat: next })
-  }
-
   function setFocusStyle(next: FocusStyleId) {
     focusStyle = next
     notifyStateChange()
@@ -2888,7 +2875,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   return {
     canvas,
     start,
-    setBeat,
     setFocusStyle,
     cycleFocusStyle,
     nextSentence,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { markdownToParagraphs, markdownToReadingText, parseDocument, parseMarkdownText, parseText, type DocumentModel, type Word } from './document'
-import { layoutLadderPixels, layoutReaderPixels } from './layouts'
+import { layoutReaderPixels } from './layouts'
 import type { LayoutContext, Metrics } from './experiments'
 import { blockOfRow, blockOfWord, buildFlow, lineAtRow, measureFlow, placeBlock, type Flow, type FlowLayout, type FlowParams } from './flow'
 
@@ -136,7 +136,7 @@ function measureImagesAndText(words: Word[], s: Setup) {
   }
 }
 
-type Case = { words: Word[]; ladder: boolean; paragraphBreakRows: number; gapRows: number; pin?: { index: number; x: number } }
+type Case = { words: Word[]; paragraphBreakRows: number; gapRows: number; pin?: { index: number; x: number } }
 
 type Snapshot = { x: Float64Array; y: Float64Array; width: Float64Array; maxRow: number }
 
@@ -152,7 +152,7 @@ function reference(s: Setup, c: Case): Snapshot {
   measureImagesAndText(c.words, s)
   const metrics: Metrics = { charW: 10, lineH: s.lineH, maxCols: s.maxWidth, padX: 0, padY: 0, spaceW: s.spaceW }
   const ctx: LayoutContext = { model: s.model, metrics, words: c.words, paragraphBreakRows: c.paragraphBreakRows, pin: c.pin, gapRows: c.gapRows }
-  const { maxRow } = c.ladder ? layoutLadderPixels(ctx) : layoutReaderPixels(ctx)
+  const { maxRow } = layoutReaderPixels(ctx)
   return snapshot(c.words, maxRow)
 }
 
@@ -163,7 +163,6 @@ function paramsOf(s: Setup, c: Case): FlowParams {
     spaceW: s.spaceW,
     lineH: s.lineH,
     maxWidth: s.maxWidth,
-    indentShare: c.ladder ? 0.18 : 0,
     paragraphBreakRows: c.paragraphBreakRows,
     gapRows: c.gapRows,
     pin: c.pin,
@@ -285,25 +284,23 @@ describe('flow layout matches layoutPixels exactly', () => {
       const seed = (MASTER_SEED + d * 7919) >>> 0
       const r = rng(seed)
       const s = setupFor(r)
-      for (const ladder of [false, true]) {
-        const variants: Case[] = []
-        const pbr = () => pick(r, [0, 1, 2])
-        variants.push({ words: s.model.words, ladder, paragraphBreakRows: pbr(), gapRows: 0 })
-        variants.push({ words: s.model.words, ladder, paragraphBreakRows: pbr(), gapRows: 0, pin: pinFor(r, s.model.words, s.maxWidth) })
-        const thread = threadOf(r, s.model)
-        variants.push({ words: thread, ladder, paragraphBreakRows: pbr(), gapRows: 3, pin: r() < 0.5 ? pinFor(r, thread, s.maxWidth) : undefined })
-        for (const c of variants) {
-          const want = reference(s, c)
-          const { snap, flow, layout } = viaFlow(r, s, c)
-          const where = `seed ${seed} ladder ${ladder} pin ${JSON.stringify(c.pin)} words ${c.words.length}`
-          expect(`${where} ${firstMismatch(want, snap)}`).toBe(`${where} null`)
-          expect(`${where} ${tableMismatch(c, s, flow, layout)}`).toBe(`${where} null`)
-          cases++
-          if (c.pin && layout.pinFrom >= 0) pinned++
-        }
+      const variants: Case[] = []
+      const pbr = () => pick(r, [0, 1, 2])
+      variants.push({ words: s.model.words, paragraphBreakRows: pbr(), gapRows: 0 })
+      variants.push({ words: s.model.words, paragraphBreakRows: pbr(), gapRows: 0, pin: pinFor(r, s.model.words, s.maxWidth) })
+      const thread = threadOf(r, s.model)
+      variants.push({ words: thread, paragraphBreakRows: pbr(), gapRows: 3, pin: r() < 0.5 ? pinFor(r, thread, s.maxWidth) : undefined })
+      for (const c of variants) {
+        const want = reference(s, c)
+        const { snap, flow, layout } = viaFlow(r, s, c)
+        const where = `seed ${seed} pin ${JSON.stringify(c.pin)} words ${c.words.length}`
+        expect(`${where} ${firstMismatch(want, snap)}`).toBe(`${where} null`)
+        expect(`${where} ${tableMismatch(c, s, flow, layout)}`).toBe(`${where} null`)
+        cases++
+        if (c.pin && layout.pinFrom >= 0) pinned++
       }
     }
-    expect(cases).toBe(DOCS * 6)
+    expect(cases).toBe(DOCS * 3)
     expect(pinned).toBeGreaterThan(DOCS / 2)
   })
 
@@ -311,14 +308,14 @@ describe('flow layout matches layoutPixels exactly', () => {
     const r = rng(7)
     let s = setupFor(r)
     while (s.model.words.length < 50) s = setupFor(r)
-    const c: Case = { words: s.model.words, ladder: true, paragraphBreakRows: 1, gapRows: 0 }
+    const c: Case = { words: s.model.words, paragraphBreakRows: 1, gapRows: 0 }
     measureImagesAndText(c.words, s)
     const flow = buildFlow(c.words, s.widthIds)
     const first = measureFlow(flow, paramsOf(s, c))
-    const arrays = [first.blockRow, first.blockX, first.blockIndent, first.lineStart, first.lineRow, first.lineLeft, first.lineRight, first.idWidth, first.idAdvance, first.scalePx]
+    const arrays = [first.blockRow, first.blockX, first.lineStart, first.lineRow, first.lineLeft, first.lineRight, first.idWidth, first.idAdvance, first.scalePx]
     const second = measureFlow(flow, { ...paramsOf(s, c), fontSize: s.fontSize + 3, maxWidth: s.maxWidth + 40 }, first)
     expect(second).toBe(first)
-    const after = [second.blockRow, second.blockX, second.blockIndent, second.lineStart, second.lineRow, second.lineLeft, second.lineRight, second.idWidth, second.idAdvance, second.scalePx]
+    const after = [second.blockRow, second.blockX, second.lineStart, second.lineRow, second.lineLeft, second.lineRight, second.idWidth, second.idAdvance, second.scalePx]
     after.forEach((a, i) => expect(a).toBe(arrays[i]))
   })
 

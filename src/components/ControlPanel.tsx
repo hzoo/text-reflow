@@ -3,7 +3,6 @@ import {
   controlsOpen$, 
   activeTab$, 
   type TabId,
-  beat$,
   focusStyle$,
   viewMode$,
   setViewMode,
@@ -26,7 +25,6 @@ import {
   litePosterAlign$,
 } from '../state/signals'
 import { library$, activeId$, setActive, deleteEntry, fetchUrlToEntry } from '../state/library'
-import { LayoutPicker } from './LayoutPicker'
 import { FocusPicker } from './FocusPicker'
 import { ViewPicker } from './ViewPicker'
 import { Scrubber } from './Scrubber'
@@ -167,18 +165,10 @@ function StyleTab() {
           Back to phone view
         </Button>
       )}
-      <section class="grid grid-cols-2 gap-4 items-end">
-        <div class="flex flex-col gap-2">
-          <Label kbd="1 2">Indent</Label>
-          <div class="bg-btn-bg/80 p-1.5 rounded-xl flex justify-center border border-hud-border/10 shadow-inset">
-            <LayoutPicker value={beat$.value} onChange={(v) => { beat$.value = v }} />
-          </div>
-        </div>
-        <div class="flex flex-col gap-2">
-          <Label kbd="V">Show</Label>
-          <div class="bg-btn-bg/80 p-1.5 rounded-xl flex justify-center border border-hud-border/10 shadow-inset">
-            <ViewPicker value={viewMode$.value} onChange={setViewMode} />
-          </div>
+      <section class="flex flex-col gap-2">
+        <Label kbd="V">Show</Label>
+        <div class="bg-btn-bg/80 p-1.5 rounded-xl border border-hud-border/10 shadow-inset">
+          <ViewPicker value={viewMode$.value} onChange={setViewMode} />
         </div>
       </section>
 
@@ -424,7 +414,6 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       ['+  −', 'Larger or smaller text'],
       ['F', 'How the sentence you are reading stands out'],
       ['V', 'Whole text or one paragraph'],
-      ['1  2', 'Plain or indented paragraphs'],
       ['Left edge', 'Hover for the outline'],
     ],
   },

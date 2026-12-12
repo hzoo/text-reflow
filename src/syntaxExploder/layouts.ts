@@ -21,17 +21,17 @@ function resolvePin(words: Word[], pin: LayoutContext['pin'], maxWidth: number):
   return { from, index: pin.index, x: Math.min(pin.x, maxWidth - widthOf(anchor)) }
 }
 
-function wrapBackward(words: Word[], pin: Pin, left: number, maxWidth: number, row: number): { row: number; x: number } {
-  const x = Math.max(left, pin.x)
+function wrapBackward(words: Word[], pin: Pin, maxWidth: number, row: number): { row: number; x: number } {
+  const x = Math.max(0, pin.x)
   const starts: number[] = []
-  let room = x - left
+  let room = x
   let lineStart = pin.index
   let onLine = 0
   for (let i = pin.index - 1; i >= pin.from; i--) {
     const width = widthOf(words[i])
     if (width > room && (onLine > 0 || starts.length === 0)) {
       starts.push(lineStart)
-      room = maxWidth - left
+      room = maxWidth
       onLine = 0
     }
     lineStart = i
@@ -43,7 +43,7 @@ function wrapBackward(words: Word[], pin: Pin, left: number, maxWidth: number, r
   let lineRow = row
   for (let line = starts.length - 1; line >= 0; line--) {
     const end = line === 0 ? pin.index : starts[line - 1]
-    let lineX = left
+    let lineX = 0
     for (let i = starts[line]; i < end; i++) {
       words[i].targetX = Math.round(lineX)
       words[i].targetY = lineRow
@@ -54,20 +54,18 @@ function wrapBackward(words: Word[], pin: Pin, left: number, maxWidth: number, r
   return { row: lineRow, x }
 }
 
-function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin, gapRows = 0 }: LayoutContext, indentShare: number): LayoutResult {
+export function layoutReaderPixels({ model, metrics, words: overrideWords, paragraphBreakRows = 0, pin: requestedPin, gapRows = 0 }: LayoutContext): LayoutResult {
   const words = overrideWords ?? model.words
   const maxWidth = Number.isFinite(metrics.maxCols) ? metrics.maxCols : 200
-  const maxIndent = Math.floor(maxWidth * indentShare)
 
   let row = 0
   let x = 0
-  let indent = 0
   let maxRow = 0
   const pin = resolvePin(words, requestedPin, maxWidth)
 
   for (let i = 0; i < words.length; i++) {
     if (pin && i === pin.from) {
-      const placed = wrapBackward(words, pin, indent, maxWidth, row)
+      const placed = wrapBackward(words, pin, maxWidth, row)
       row = placed.row
       x = placed.x
       i = pin.index
@@ -75,11 +73,9 @@ function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows
     const w = words[i]
     const next = words[i + 1]
     const width = widthOf(w)
-    if (x === 0) x = indent
-
     if (x > 0 && x + width > maxWidth) {
       row++
-      x = indent
+      x = 0
     }
 
     w.targetX = Math.round(x)
@@ -98,17 +94,9 @@ function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows
     if (breakRows > 0) {
       row += breakRows
       x = 0
-      if (!w.imageUrl) indent = indent === 0 ? maxIndent : 0
     }
   }
 
   return { maxRow }
 }
 
-export function layoutReaderPixels(ctx: LayoutContext): LayoutResult {
-  return layoutPixels(ctx, 0)
-}
-
-export function layoutLadderPixels(ctx: LayoutContext): LayoutResult {
-  return layoutPixels(ctx, 0.18)
-}

@@ -3,7 +3,7 @@ import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, ext
 import { suggestSteps, type Suggestions } from '../syntaxExploder/suggest'
 import { NO_SEARCH, type SearchResult } from '../syntaxExploder/search'
 import { sentenceLink, type SentenceAnchor } from './sentenceLink'
-import { type BeatId, type FocusStyleId } from '../syntaxExploder/experiments'
+import { type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
 import { migrateOldStorage, activeEntry$, library$, addStarterEntry } from './library'
 
@@ -23,7 +23,6 @@ export const activeParagraphIndex$ = computed(() => {
 
 // Preferences persistence
 type ReflowPrefs = {
-  beat: BeatId
   focusStyle: FocusStyleId
   viewMode: 'full' | 'paragraph'
   fullPush: boolean
@@ -51,7 +50,7 @@ export const MOTION_PRESETS: Record<MotionPreset, { move: number; pan: number; f
 }
 
 const DEFAULT_PREFS: ReflowPrefs = {
-  beat: 'reader', focusStyle: 'gray', viewMode: 'full',
+  focusStyle: 'gray', viewMode: 'full',
   fullPush: false, moveSpeed: 1.8, panSpeed: 1.8, focusSpeed: 1.8, fontSize: 24,
   positions: {}, marks: {}, liteMode: true, liteVariant: 'poster', liteFitUnit: 'sentence', litePosterAlign: 'center',
   motionPreset: 'snappy',
@@ -77,18 +76,21 @@ export function sentenceText(words: readonly { displayText: string; spaceAfter: 
   return text.trim()
 }
 
-const BEATS: BeatId[] = ['reader', 'ladder']
 const FOCUS_STYLES: FocusStyleId[] = ['gray', 'redact', 'highlight', 'none']
 const MOTION_PRESET_IDS = Object.keys(MOTION_PRESETS)
 
 function loadPrefs(): Partial<ReflowPrefs> {
   try {
-    const raw = localStorage.getItem(PREFS_KEY)
+    return parsePrefs(localStorage.getItem(PREFS_KEY))
+  } catch { return {} }
+}
+
+export function parsePrefs(raw: string | null): Partial<ReflowPrefs> {
+  try {
     if (!raw) return {}
     const obj = JSON.parse(raw)
     if (!obj || typeof obj !== 'object') return {}
     const out: Partial<ReflowPrefs> = {}
-    if (BEATS.includes(obj.beat)) out.beat = obj.beat
     if (FOCUS_STYLES.includes(obj.focusStyle)) out.focusStyle = obj.focusStyle
     if (obj.viewMode === 'full' || obj.viewMode === 'paragraph') out.viewMode = obj.viewMode
     if (typeof obj.fullPush === 'boolean') out.fullPush = obj.fullPush
@@ -180,7 +182,6 @@ effect(() => {
 })
 
 // Engine state signals (updated from engine callbacks)
-export const beat$ = signal<BeatId>(prefs.beat)
 export const focusStyle$ = signal<FocusStyleId>(prefs.focusStyle)
 export const sentence$ = signal<number | null>(0)
 const readingPosition$ = signal<{ articleId: string | null; sentence: number | null }>({ articleId: null, sentence: null })
@@ -389,7 +390,6 @@ effect(() => {
     if (list && list.length > 0) marks[entry.id] = list
   }
   const current: ReflowPrefs = {
-    beat: beat$.value,
     focusStyle: focusStyle$.value,
     viewMode: viewMode$.value,
     fullPush: fullPush$.value,

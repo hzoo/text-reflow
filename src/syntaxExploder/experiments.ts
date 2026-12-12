@@ -1,7 +1,5 @@
 import type { DocumentModel, Word } from './document'
 
-export type BeatId = 'reader' | 'ladder'
-
 export type Metrics = {
   charW: number
   lineH: number

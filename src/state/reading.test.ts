@@ -38,6 +38,11 @@ afterAll(() => {
   globalThis.setTimeout = priorSetTimeout
 })
 
+test('preferences saved by older versions load with retired settings ignored', () => {
+  const old = JSON.stringify({ beat: 'ladder', focusStyle: 'highlight', viewMode: 'paragraph', fullPush: true, fontSize: 30 })
+  expect(state.parsePrefs(old)).toEqual({ focusStyle: 'highlight', viewMode: 'paragraph', fullPush: true, fontSize: 30 })
+})
+
 test('a delayed starter document cannot replace a user import', async () => {
   const imported = library.addEntry({ content: 'Imported text.', isMarkdown: false })
   let finishReading!: (text: string) => void

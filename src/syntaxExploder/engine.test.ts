@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { markdownToParagraphs, parseDocument, parseMarkdownText, type DocumentModel, type Word } from './document'
 import { createEngine } from './engine'
-import { layoutLadderPixels, layoutReaderPixels } from './layouts'
+import { layoutReaderPixels } from './layouts'
 
 function withCanvas(source: string | DocumentModel, run: (fixture: {
   engine: ReturnType<typeof createEngine>
@@ -209,7 +209,7 @@ test('canvas preserves the aspect ratio of a loaded image and refits it when the
 test('navigation on an empty canvas never announces a focused sentence', () => {
   withCanvas('', ({ engine }) => {
     const focused: Array<number | null> = []
-    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
+    engine.onStateChange = (_style, sentence) => focused.push(sentence)
 
     engine.nextSentence()
     engine.setSentence(null)
@@ -300,7 +300,7 @@ test('the overview shrinks a long document to bars and a click there moves the f
   const source = Array.from({ length: 300 }, (_, index) => `Sentence number ${index} sits on its own line.`).join('\n')
   withCanvas(source, ({ engine, flushFrame, click, drawnText, bars, scales }) => {
     const focused: Array<number | null> = []
-    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
+    engine.onStateChange = (_style, sentence) => focused.push(sentence)
     flushFrame()
     expect(scales.at(-1)).toBe(1)
 
@@ -412,7 +412,7 @@ test('a click on an unfocused sentence at reading size moves the focus there and
   withCanvas(source, ({ engine, flushFrame, click, drawnText }) => {
     const focused: Array<number | null> = []
     const origins: number[] = []
-    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
+    engine.onStateChange = (_style, sentence) => focused.push(sentence)
     engine.onJump = (from) => origins.push(from)
     flushFrame()
     const target = drawnText.filter(entry => entry.text === 'Line ')[4]
@@ -1239,7 +1239,7 @@ function oracleMismatch(info: Inspect, oracle: DocumentModel, loaded: Map<string
     pin: p.pin,
     gapRows: p.gapRows,
   }
-  const { maxRow } = p.indentShare > 0 ? layoutLadderPixels(ctx) : layoutReaderPixels(ctx)
+  const { maxRow } = layoutReaderPixels(ctx)
   if (maxRow !== info.maxRow) return { mismatch: `maxRow ${info.maxRow} vs oracle ${maxRow}`, compared: 0 }
   let compared = 0
   for (const b of info.placed) {
@@ -1304,7 +1304,6 @@ test('every word the engine places matches a full layout of the same text, and n
         ['marks', () => engine.setMarks([sentence(), sentence(), sentence()])],
         ['gather', () => engine.setThread(engine.setSearch(terms[int(0, terms.length - 1)]).thread)],
         ['unfold', () => engine.setThread(null)],
-        ['ladder', () => engine.setBeat(r() < 0.5 ? 'ladder' : 'reader')],
         ['resize', () => resize(int(500, 1600), int(400, 1000))],
         ['wide', () => resize(int(1700, 2800), int(400, 1200))],
         ['side click', () => click(int(0, 2800), int(0, 1199))],
@@ -1635,7 +1634,7 @@ test('a click moves the focus at once, and a double-click goes there once and ha
     engine.setSentence(0, { snap: true })
     for (let i = 0; i < 100; i++) flushFrame()
     const focused: Array<number | null> = []
-    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
+    engine.onStateChange = (_style, sentence) => focused.push(sentence)
     doubleClick(own.x + 2, own.y + 4)
     expect(engine.getGlobalSentence()).toBe(0)
     expect(focused).toEqual([])

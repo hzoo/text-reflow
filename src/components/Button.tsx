@@ -29,30 +29,3 @@ export function Button({ active, onClick, class: className = '', disabled, child
     </button>
   )
 }
-
-interface IconButtonProps {
-  active?: boolean
-  onClick?: () => void
-  title?: string
-  svg: string
-}
-
-export function IconButton({ active, onClick, title, svg }: IconButtonProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      title={title}
-      class={`
-        w-9 h-8 rounded-lg flex items-center justify-center relative
-        transition-all duration-150 border-none cursor-pointer
-        max-sm:w-11 max-sm:h-11
-        ${active 
-          ? 'bg-accent text-bg shadow-sm scale-[0.98]' 
-          : 'bg-btn-bg hover:bg-btn-hover text-accent/80 hover:text-accent'}
-      `}
-    >
-      <span class="flex items-center justify-center" dangerouslySetInnerHTML={{ __html: svg }} />
-    </button>
-  )
-}

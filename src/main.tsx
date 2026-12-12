@@ -5,14 +5,13 @@ import { App, applyEngineScope, MONO_FONT } from './App'
 import { fetchUrlToEntry, getBootUrl } from './state/library'
 import { splitSentenceAnchor } from './state/sentenceLink'
 import { createEngine } from './syntaxExploder/engine'
-import type { BeatId, FocusStyleId } from './syntaxExploder/experiments'
+import type { FocusStyleId } from './syntaxExploder/experiments'
 import {
   viewMode$,
   markdownMode$,
   maxWidth$,
   fontSizing$,
   fittedFontSize$,
-  beat$,
   focusStyle$,
   sentence$,
   layoutVersion$,
@@ -61,7 +60,6 @@ if (isLite) {
   root.appendChild(canvas)
 
   // Capture persisted values before engine init can overwrite signals
-  const initBeat = beat$.value
   const initFocusStyle = focusStyle$.value
 
   const engine = createEngine({
@@ -87,9 +85,8 @@ if (isLite) {
   applyEngineScope(engine)
 
   // Connect state change callback before start()
-  engine.onStateChange = (b: BeatId, f: FocusStyleId, s: number | null) => {
+  engine.onStateChange = (f: FocusStyleId, s: number | null) => {
     batch(() => {
-      beat$.value = b
       focusStyle$.value = f
       sentence$.value = s
       fittedFontSize$.value = engine.getFontSize()
@@ -97,14 +94,8 @@ if (isLite) {
     })
   }
 
-  if (isMobile()) {
-    engine.setSentenceFollowMode('reveal')
-    engine.setBeat(initBeat)
-    engine.setFocusStyle(initFocusStyle)
-  } else {
-    engine.setBeat(initBeat)
-    engine.setFocusStyle(initFocusStyle)
-  }
+  if (isMobile()) engine.setSentenceFollowMode('reveal')
+  engine.setFocusStyle(initFocusStyle)
   engine.setIsolate(viewMode$.value === 'paragraph' && !isMobile())
   engine.start(localSentence ?? undefined)
 
