@@ -303,7 +303,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let marks = new Int32Array(0)
   let onJump: ((fromGlobalSentence: number, toGlobalSentence: number) => void) | null = null
   let onZoom: ((zoomedOut: boolean) => void) | null = null
-  let onWordPick: ((text: string) => void) | null = null
+  let onWordPick: ((text: string, undidClick: boolean) => void) | null = null
   let reportedZoomedOut = false
   let fullFocusPush = false
   let colCount = 0
@@ -2555,12 +2555,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   const wordAt = (x: number, y: number) => animZoom < 0.98 ? null : wordUnder(x, y) ?? stripWordAt(x, y)
   const linkUnder = (x: number, y: number) => wordAt(x, y)?.linkUrl ?? null
-  const DOUBLE_CLICK_MS = 250
-  let pendingClick: ReturnType<typeof setTimeout> | undefined
+  let clickedFrom: number | null = null
+  let clickedWord: Word | null = null
 
   const onClick = (e: MouseEvent) => {
-    clearTimeout(pendingClick)
     if (e.detail > 1) return
+    clickedFrom = null
+    clickedWord = wordAt(e.offsetX, e.offsetY)
     const link = linkUnder(e.offsetX, e.offsetY)
     if (link) {
       window.open(link, '_blank', 'noopener')
@@ -2569,20 +2570,20 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if ((e as PointerEvent).pointerType === 'touch' && zoom === 1) return
     const sentence = sentenceAt(e.offsetX, e.offsetY)
     if (sentence === null || sentence === hoveredSentence) return
-    const follow = () => {
-      const from = hoveredSentenceGlobal()
-      if (from !== null && sentence !== hoveredSentence) onJump?.(from, thread ? thread[sentence] : sentenceOffset + sentence)
-      setSentence(sentence)
-    }
-    if (onWordPick && wordAt(e.offsetX, e.offsetY)) pendingClick = setTimeout(follow, DOUBLE_CLICK_MS)
-    else follow()
+    const from = hoveredSentenceGlobal()
+    if (from !== null) onJump?.(from, thread ? thread[sentence] : sentenceOffset + sentence)
+    clickedFrom = hoveredSentence
+    setSentence(sentence)
   }
 
   const onDoubleClick = (e: MouseEvent) => {
-    const word = onWordPick && wordAt(e.offsetX, e.offsetY)
+    const word = onWordPick && (clickedWord ?? wordAt(e.offsetX, e.offsetY))
+    const restore = clickedFrom
+    clickedFrom = null
+    clickedWord = null
     if (!word) return
-    clearTimeout(pendingClick)
-    onWordPick!(word.displayText)
+    if (restore !== null) setSentence(restore)
+    onWordPick!(word.displayText, restore !== null)
   }
 
   const onPointerMove = (e: MouseEvent) => {
@@ -2783,7 +2784,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     running = false
     if (rafId) cancelAnimationFrame(rafId)
     rafId = 0
-    clearTimeout(pendingClick)
     canvas.removeEventListener('click', onClick)
     canvas.removeEventListener('dblclick', onDoubleClick)
     canvas.removeEventListener('mousemove', onPointerMove)

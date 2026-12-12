@@ -11,8 +11,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   setMaxWidth: (width: number) => void
   focusSentence: (index: number) => void
   click: (x: number, y: number, detail?: number) => void
-  doubleClick: (x: number, y: number) => void
-  runTimers: () => void
+  doubleClick: (x: number, y: number, between?: () => void) => void
   move: (x: number, y: number) => void
   paintErrors: string[]
   paintCalls: () => number
@@ -137,15 +136,11 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       setMaxWidth: instance.setMaxWidth,
       focusSentence: (index) => instance.setSentence(index, { snap: true }),
       click: (offsetX, offsetY, detail = 1) => listeners.get('click')?.({ offsetX, offsetY, detail }),
-      doubleClick: (offsetX, offsetY) => {
+      doubleClick: (offsetX, offsetY, between) => {
         listeners.get('click')?.({ offsetX, offsetY, detail: 1 })
+        between?.()
         listeners.get('click')?.({ offsetX, offsetY, detail: 2 })
         listeners.get('dblclick')?.({ offsetX, offsetY, detail: 2 })
-      },
-      runTimers: () => {
-        const pending = [...timers.values()]
-        timers.clear()
-        for (const fn of pending) fn()
       },
       move: (offsetX, offsetY) => listeners.get('mousemove')?.({ offsetX, offsetY }),
       paintErrors,
@@ -1520,43 +1515,57 @@ test('gathering a near match holds every sentence of each place, and the marks c
   })
 })
 
-test('a double-click on a word hands over that word and leaves the sentence being read where it was', () => {
+test('a click moves the focus at once, and a double-click hands over the word and returns to the sentence being read', () => {
   const source = Array.from({ length: 30 }, (_, index) => `Line ${index} holds a sentence.`).join('\n')
-  withCanvas(source, ({ engine, flushFrame, click, doubleClick, runTimers, pendingTimers, drawnText }) => {
-    const picked: string[] = []
+  withCanvas(source, ({ engine, flushFrame, click, doubleClick, pendingTimers, drawnText }) => {
+    const picked: [string, boolean][] = []
     const jumps: number[] = []
-    const focused: Array<number | null> = []
-    engine.onWordPick = (text) => picked.push(text)
+    engine.onWordPick = (text, undidClick) => picked.push([text, undidClick])
     engine.onJump = (from) => jumps.push(from)
     flushFrame()
     const target = drawnText.filter(entry => entry.text === 'holds ')[4]
-    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
-    doubleClick(target.x + 2, target.y + 4)
-    runTimers()
-    expect(picked).toEqual(['holds '])
-    expect(engine.getGlobalSentence()).toBe(0)
-    expect(focused).toEqual([])
-    expect(jumps).toEqual([])
+    const own = drawnText.filter(entry => entry.text === 'holds ')[0]
 
     click(target.x + 2, target.y + 4)
-    expect(engine.getGlobalSentence()).toBe(0)
-    expect(pendingTimers()).toBe(1)
-    runTimers()
     expect(engine.getGlobalSentence()).toBe(4)
+    expect(pendingTimers()).toBe(0)
+    engine.setSentence(0, { snap: true })
+    jumps.length = 0
+
+    doubleClick(target.x + 2, target.y + 4)
+    expect(engine.getGlobalSentence()).toBe(0)
+    expect(picked).toEqual([['holds ', true]])
     expect(jumps).toEqual([0])
-    expect(picked).toEqual(['holds '])
+
+    for (let i = 0; i < 100; i++) flushFrame()
+    doubleClick(own.x + 2, own.y + 4)
+    expect(engine.getGlobalSentence()).toBe(0)
+    expect(picked).toEqual([['holds ', true], ['holds ', false]])
+    expect(jumps).toEqual([0])
+  })
+})
+
+test('a double-click searches the word first clicked even when the text slid under the pointer between the clicks', () => {
+  const source = Array.from({ length: 40 }, (_, index) => `Word${index} holds a sentence.`).join('\n')
+  withCanvas(source, ({ engine, flushFrame, doubleClick, drawnText }) => {
+    const picked: string[] = []
+    engine.onWordPick = (text) => picked.push(text)
+    flushFrame()
+    const far = drawnText.find(entry => entry.text === 'Word9 ')!
+    doubleClick(far.x + 2, far.y + 4, () => { for (let i = 0; i < 40; i++) flushFrame() })
+    expect(picked).toEqual(['Word9 '])
+    expect(engine.getGlobalSentence()).toBe(0)
   })
 })
 
 test('a double-click on a link opens it once', () => {
   const url = 'https://example.com/once'
-  withCanvas(`Start here. A [[link:${url}]]portal[[/link]] waits.`, ({ engine, flushFrame, doubleClick, runTimers, drawnText, openedUrls }) => {
+  withCanvas(`Start here. A [[link:${url}]]portal[[/link]] waits.`, ({ engine, flushFrame, doubleClick, drawnText, openedUrls }) => {
     const picked: string[] = []
     engine.onWordPick = (text) => picked.push(text)
     flushFrame()
     const link = drawnText.find(entry => entry.text.startsWith('portal'))!
     doubleClick(link.x + 2, link.y + 4)
-    runTimers()
     expect(openedUrls).toEqual([url])
     expect(picked).toEqual(['portal '])
     expect(engine.getGlobalSentence()).toBe(0)

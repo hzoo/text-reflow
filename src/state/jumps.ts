@@ -5,7 +5,7 @@ export const JUMP_NEAR = 3
 export const MAX_JUMPS = 100
 
 export function pushJump(list: JumpList, from: number, to: number): JumpList {
-  if (Math.abs(to - from) <= 1) return list
+  if (Math.abs(to - from) <= JUMP_NEAR) return list
   const kept = list.places.slice(0, list.at)
   const last = kept.length - 1
   if (last >= 0 && Math.abs(kept[last] - from) <= JUMP_NEAR) kept[last] = from

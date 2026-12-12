@@ -316,7 +316,10 @@ function setJumps(next: JumpList) {
   saveJumps(jumpsOf, next, library$.peek().map(entry => entry.id))
 }
 
+let jumpsBeforeClick: JumpList = NO_JUMPS
+
 function rememberJump(from: number, to: number) {
+  jumpsBeforeClick = jumps
   setJumps(pushJump(jumps, from, to))
 }
 
@@ -381,7 +384,8 @@ function pickSearch(engine: Engine, word: string) {
   searchQuery$.value = word
 }
 
-function searchWord(text: string) {
+function searchWord(text: string, undidClick: boolean) {
+  if (undidClick) setJumps(jumpsBeforeClick)
   const term = searchTerm(text)
   if (!term) return
   batch(() => {
