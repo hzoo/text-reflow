@@ -286,7 +286,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let searchHits: Int32Array | null = null
   let searchText: string[] | null = null
   let marks = new Int32Array(0)
-  let onJump: ((fromGlobalSentence: number) => void) | null = null
+  let onJump: ((fromGlobalSentence: number, toGlobalSentence: number) => void) | null = null
   let onZoom: ((zoomedOut: boolean) => void) | null = null
   let reportedZoomedOut = false
   let fullFocusPush = false
@@ -1930,7 +1930,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (running) captureFade(anchor)
     const full = keptPin ?? (thread ? null : { pin: wrapPin })
     thread = next
-    if (next && focused !== null && target !== focused) onJump?.(focused)
+    if (next && focused !== null && target !== null && target !== focused) onJump?.(focused, target)
     threadWords = []
     if (next) for (let i = 0; i < next.length; i++) for (const w of model.wordsBySentence[next[i]] ?? []) threadWords.push(w)
     applyScope(scope)
@@ -2369,7 +2369,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const sentence = sentenceAt(e.offsetX, e.offsetY)
     if (sentence === null || sentence === hoveredSentence) return
     const from = hoveredSentenceGlobal()
-    if (from !== null) onJump?.(from)
+    if (from !== null) onJump?.(from, thread ? thread[sentence] : sentenceOffset + sentence)
     setSentence(sentence)
   }
 

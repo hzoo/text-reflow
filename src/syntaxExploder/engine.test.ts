@@ -1301,3 +1301,21 @@ test('an image that finishes loading leaves the lines of the paragraph being rea
     expect(lines()).toEqual(before)
   })
 })
+
+test('jumps inside a gathered thread report where they leave from and land as sentences of the whole text', () => {
+  withCanvas(numbered, ({ engine, flushFrame, focusSentence, click, screenText }) => {
+    const jumps: [number, number][] = []
+    engine.onJump = (from, to) => jumps.push([from, to])
+    focusSentence(7)
+    engine.setThread([40, 90, 140, 190])
+    expect(jumps).toEqual([[7, 40]])
+    for (let i = 0; i < 200; i++) flushFrame()
+    screenText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const target = settledNumbers(screenText).find(entry => entry.line === 140)!
+    click(target.x + 2, target.y + 4)
+    expect(engine.getGlobalSentence()).toBe(140)
+    expect(jumps).toEqual([[7, 40], [40, 140]])
+  })
+})

@@ -49,9 +49,12 @@ import {
   unfoldThread,
   marks$,
   stepTargets,
+  threadSentences$,
+  flashCue,
 } from './state/signals'
+import { NO_JUMPS, loadJumps, pushJump, saveJumps, stepJump, type JumpList } from './state/jumps'
 import { useEngineInput } from './hooks/useEngineInput'
-import { activeEntry$ } from './state/library'
+import { activeEntry$, library$ } from './state/library'
 
 // Default monospace font (matches engine default)
 export const MONO_FONT = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace'
@@ -82,7 +85,7 @@ export function App({ engine }: AppProps) {
     prevParagraph: () => moveScopedParagraph(engineRef.current, -1),
     jumpParagraph,
     jumpHeading,
-    jumpBack,
+    walkJumps,
     jumpTo,
     stepSearch,
     restartReading,
@@ -152,7 +155,7 @@ export function App({ engine }: AppProps) {
     const thread = thread$.value
     const hits = searchHits$.value
     if (thread.of === 'search' && hits.length === 0) unfoldThread()
-    else engineRef.current.setThread(thread.of === 'search' ? hits : thread.of === 'marks' ? thread.sentences : null)
+    else engineRef.current.setThread(threadSentences$.value)
   })
 
   useSignalEffect(() => {
@@ -160,11 +163,12 @@ export function App({ engine }: AppProps) {
   })
 
   useSignalEffect(() => {
-    engineRef.current.onJump = rememberPlace
+    engineRef.current.onJump = rememberJump
     engineRef.current.onZoom = zoomedOut => { zoomedOut$.value = zoomedOut }
-    void document$.value
+    const model = document$.value
     unfoldThread()
-    jumpStack.length = 0
+    jumpsOf = untracked(() => activeEntry$.value?.id ?? null)
+    jumps = loadJumps(jumpsOf, model.sentenceCount)
   })
 
   const isAtEnd = useComputed(() => {
@@ -284,12 +288,18 @@ export function applyEngineScope(engine: Engine, opts: { snap?: boolean } = { sn
   })
 }
 
-const jumpStack: number[] = []
+let jumps: JumpList = NO_JUMPS
+let jumpsOf: string | null = null
 let findPending = false
 
-function rememberPlace(sentence: number) {
-  if (jumpStack[jumpStack.length - 1] !== sentence) jumpStack.push(sentence)
-  if (jumpStack.length > 50) jumpStack.shift()
+function setJumps(next: JumpList) {
+  if (next === jumps) return
+  jumps = next
+  saveJumps(jumpsOf, next, library$.peek().map(entry => entry.id))
+}
+
+function rememberJump(from: number, to: number) {
+  setJumps(pushJump(jumps, from, to))
 }
 
 function goToSentence(engine: Engine, sentence: number | null) {
@@ -311,13 +321,21 @@ function goToSentence(engine: Engine, sentence: number | null) {
 function jumpTo(engine: Engine, sentence: number) {
   const from = globalSentence$.peek()
   if (from === sentence) return
-  if (from !== null) rememberPlace(from)
+  if (from !== null) rememberJump(from, sentence)
   goToSentence(engine, sentence)
 }
 
-function jumpBack(engine: Engine) {
-  const sentence = jumpStack.pop()
-  if (sentence !== undefined) goToSentence(engine, Math.min(sentence, document$.peek().sentenceCount - 1))
+function walkJumps(engine: Engine, direction: -1 | 1) {
+  const here = globalSentence$.peek()
+  if (here === null) return
+  const step = stepJump(jumps, here, direction)
+  if (!step) return
+  setJumps(step.list)
+  const target = Math.min(step.to, document$.peek().sentenceCount - 1)
+  const thread = threadSentences$.peek()
+  if (thread && !thread.includes(target)) unfoldThread()
+  goToSentence(engine, target)
+  flashCue(direction === -1 ? 'back' : 'forward')
 }
 
 function jumpHeading(engine: Engine, direction: -1 | 1) {

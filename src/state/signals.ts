@@ -196,12 +196,13 @@ export type Thread = { of: 'none' } | { of: 'search' } | { of: 'marks'; sentence
 const NO_THREAD: Thread = { of: 'none' }
 const SEARCH_THREAD: Thread = { of: 'search' }
 export const thread$ = signal<Thread>(NO_THREAD)
-export const copied$ = signal(false)
-let copiedTimer: ReturnType<typeof setTimeout> | undefined
-export function flashCopied() {
-  copied$.value = true
-  clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copied$.value = false }, 900)
+export type Cue = 'copied' | 'back' | 'forward'
+export const cue$ = signal<Cue | null>(null)
+let cueTimer: ReturnType<typeof setTimeout> | undefined
+export function flashCue(cue: Cue) {
+  cue$.value = cue
+  clearTimeout(cueTimer)
+  cueTimer = setTimeout(() => { cue$.value = null }, 900)
 }
 export const layoutVersion$ = signal(0) // Bumped on layout for debug panel refresh
 
@@ -252,6 +253,11 @@ export function toggleThread() {
   else if (searchHits$.peek().length > 0) thread$.value = SEARCH_THREAD
   else if (marks$.peek().length > 0) thread$.value = { of: 'marks', sentences: marks$.peek() }
 }
+
+export const threadSentences$ = computed<readonly number[] | null>(() => {
+  const thread = thread$.value
+  return thread.of === 'search' ? searchHits$.value : thread.of === 'marks' ? thread.sentences : null
+})
 
 export function stepTargets(): readonly number[] {
   const hits = searchHits$.peek()

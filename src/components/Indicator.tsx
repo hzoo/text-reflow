@@ -1,4 +1,4 @@
-import { copied$ } from '../state/signals'
+import { cue$ } from '../state/signals'
 
 interface CenterIndicatorProps {
   atEnd: boolean
@@ -7,7 +7,7 @@ interface CenterIndicatorProps {
 }
 
 export function CenterIndicator({ atEnd, current, total }: CenterIndicatorProps) {
-  const copied = copied$.value
+  const cue = cue$.value
   const displayText = atEnd ? `${current} / ${total} ✓` : `${current} / ${total}`
 
   return (
@@ -39,8 +39,8 @@ export function CenterIndicator({ atEnd, current, total }: CenterIndicatorProps)
             ${atEnd ? 'bg-btn-hover' : ''}
           `}
         >
-          <span class={copied ? 'invisible' : ''}>{displayText}</span>
-          {copied && <span class="absolute inset-0 flex items-center justify-center whitespace-nowrap">copied</span>}
+          <span class={cue ? 'invisible' : ''}>{displayText}</span>
+          {cue && <span class="absolute inset-0 flex items-center justify-center whitespace-nowrap">{cue}</span>}
         </div>
       </div>
     </div>

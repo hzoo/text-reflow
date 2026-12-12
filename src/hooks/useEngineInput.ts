@@ -12,7 +12,7 @@ import {
   toggleMark,
   stepTargets,
   readingSentenceText,
-  flashCopied,
+  flashCue,
   document$,
   openSearch,
 } from '../state/signals'
@@ -28,7 +28,7 @@ interface UseEngineInputDeps {
   prevParagraph: () => boolean
   jumpParagraph: (engine: Engine, direction: -1 | 1) => void
   jumpHeading: (engine: Engine, direction: -1 | 1) => void
-  jumpBack: (engine: Engine) => void
+  walkJumps: (engine: Engine, direction: -1 | 1) => void
   jumpTo: (engine: Engine, sentence: number) => void
   stepSearch: (engine: Engine, direction: -1 | 1) => void
   restartReading: (engine: Engine) => void
@@ -112,14 +112,14 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         else if (e.key === 'ArrowLeft' || key === 'h' || e.key === 'PageUp') { if (!engine.stepColumn(-1)) deps.jumpParagraph(engine, -1) }
         else if (key === ']') deps.jumpHeading(engine, 1)
         else if (key === '[') deps.jumpHeading(engine, -1)
-        else if (e.key === 'Backspace') deps.jumpBack(engine)
+        else if (e.key === 'Backspace') { e.preventDefault(); deps.walkJumps(engine, e.shiftKey ? 1 : -1) }
         else if (key === '/') { e.preventDefault(); openSearch() }
         else if (key === 'n' && stepTargets().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
         else if (key === 'g') toggleThread()
         else if (key === 'x') toggleMark()
         else if (key === 'c') {
           const text = readingSentenceText()
-          if (text) Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(flashCopied, () => {})
+          if (text) Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => flashCue('copied'), () => {})
         }
         else if (key === 'f') engine.cycleFocusStyle()
         else if (key === 'v') deps.toggleViewMode()
@@ -282,7 +282,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
       if (!text) return
       e.clipboardData.setData('text/plain', text)
       e.preventDefault()
-      flashCopied()
+      flashCue('copied')
     }
 
     // --- Paste ---

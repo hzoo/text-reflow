@@ -396,7 +396,7 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       ['←  H', 'Start of paragraph, then previous'],
       [']  [', 'Next or previous heading'],
       ['Click', 'Read from that sentence'],
-      ['Backspace', 'Back to where you were'],
+      ['⌫  ⇧⌫', 'Back to where you jumped from, or forward again'],
       ['X', 'Mark this sentence'],
       ['C', 'Copy this sentence'],
       ['R  E', 'Start or end of the text'],
