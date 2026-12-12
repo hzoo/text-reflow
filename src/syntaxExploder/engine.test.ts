@@ -585,6 +585,34 @@ test('the focused sentence does not move sideways or up and down while the text 
   })
 })
 
+test('the settled map paints the same bars, labels, ticks, marks and preview it always did', () => {
+  const maps: string[] = []
+  for (const [width, height, sentence] of [[1024, 600, 40], [2400, 1200, 400], [1440, 900, 1500]]) {
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, move, screenText, screenBars }) => {
+      resize(width, height)
+      focusSentence(sentence)
+      for (let i = 0; i < 100; i++) flushFrame()
+      engine.setSearch('Fog')
+      engine.setMarks([sentence - 3, sentence + 5, 2000])
+      engine.toggleOverview()
+      for (let i = 0; i < 300; i++) flushFrame()
+      move(width * 0.3, height * 0.5)
+      for (let i = 0; i < 300; i++) flushFrame()
+      screenText.length = 0
+      screenBars.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      const round = (n: number) => Math.round(n * 100) / 100
+      maps.push(JSON.stringify([
+        screenText.map(e => [e.text, round(e.x), round(e.y), round(e.alpha)]),
+        screenBars.map(b => [round(b.x), round(b.y), round(b.width), round(b.height), round(b.alpha)]),
+      ]))
+    })
+  }
+  for (const map of maps) expect(map.length).toBeGreaterThan(1000)
+  expect(maps.map(map => Bun.hash(map).toString(36))).toMatchSnapshot()
+})
+
 test('a text that already fits one screen as bars stays a single column', () => {
   withCanvas(chapters(3, 4), ({ engine, flushFrame, screenBars }) => {
     flushFrame()
