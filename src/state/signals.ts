@@ -2,6 +2,8 @@ import { signal, computed, effect, batch } from '@preact/signals'
 import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, extractMetadata, type DocumentModel } from '../syntaxExploder/document'
 import { suggestSteps, type Suggestions } from '../syntaxExploder/suggest'
 import { NO_SEARCH, type SearchResult } from '../syntaxExploder/search'
+import { RADIUS_ALL, clampRadius, widen } from '../syntaxExploder/gather'
+import { concordance, type SortMode } from '../syntaxExploder/concordance'
 import { sentenceLink, type SentenceAnchor } from './sentenceLink'
 import { type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
@@ -216,12 +218,17 @@ export function toggleMark() {
   savedMarks$.value = { ...savedMarks$.peek(), [id]: withMarkToggled(marks$.peek(), sentence) }
 }
 
+export const sortMode$ = signal<SortMode>('book')
+
 export function unfoldThread() {
-  thread$.value = NO_THREAD
+  batch(() => {
+    thread$.value = NO_THREAD
+    sortMode$.value = 'book'
+  })
 }
 
 export function toggleThread() {
-  if (thread$.peek().of !== 'none') thread$.value = NO_THREAD
+  if (thread$.peek().of !== 'none') unfoldThread()
   else if (searchHits$.peek().length > 0) thread$.value = SEARCH_THREAD
   else if (marks$.peek().length > 0) thread$.value = { of: 'marks', sentences: marks$.peek() }
 }
@@ -229,6 +236,40 @@ export function toggleThread() {
 export const threadSentences$ = computed<readonly number[] | null>(() => {
   const thread = thread$.value
   return thread.of === 'search' ? searchResult$.value.thread : thread.of === 'marks' ? thread.sentences : null
+})
+
+const RADIUS_KEY = 'reflow-gather-radius'
+function loadRadius(): number {
+  try { return clampRadius(JSON.parse(sessionStorage.getItem(RADIUS_KEY) ?? 'null')) } catch { return clampRadius(null) }
+}
+export const gatherRadius$ = signal(loadRadius())
+effect(() => {
+  const radius = gatherRadius$.value
+  try { sessionStorage.setItem(RADIUS_KEY, String(radius)) } catch {}
+})
+export function stepRadius(direction: -1 | 1) {
+  gatherRadius$.value = clampRadius(gatherRadius$.peek() + direction)
+}
+
+const NEXT_SORT: Record<SortMode, SortMode> = { book: 'next', next: 'prev', prev: 'book' }
+export function cycleSort() {
+  if (thread$.peek().of !== 'search' || searchResult$.peek().anchors.length === 0) return
+  sortMode$.value = NEXT_SORT[sortMode$.peek()]
+}
+
+export const concordance$ = computed(() => {
+  const mode = sortMode$.value
+  if (mode === 'book' || thread$.value.of !== 'search') return null
+  const { anchors, span } = searchResult$.value
+  return anchors.length > 0 ? concordance(document$.value, anchors, span, mode) : null
+})
+
+export const shownSentences$ = computed<readonly number[] | null>(() => {
+  const core = threadSentences$.value
+  const radius = gatherRadius$.value
+  if (!core || radius >= RADIUS_ALL) return null
+  const { sentenceCount, wordsBySentence } = document$.value
+  return widen(core, radius, sentenceCount, sentence => (wordsBySentence[sentence]?.[0]?.baseScale ?? 1) > 1.01)
 })
 
 export function stepTargets(): readonly number[] {

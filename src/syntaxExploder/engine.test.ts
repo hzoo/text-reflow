@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { markdownToParagraphs, parseDocument, parseMarkdownText, type DocumentModel, type Word } from './document'
 import { createEngine } from './engine'
 import { layoutReaderPixels } from './layouts'
+import { concordance } from './concordance'
 
 function withCanvas(source: string | DocumentModel, run: (fixture: {
   engine: ReturnType<typeof createEngine>
@@ -1668,5 +1669,124 @@ test('a double-click on a link opens it once', () => {
     expect(openedUrls).toEqual([url])
     expect(picked).toEqual(['portal '])
     expect(engine.getGlobalSentence()).toBe(0)
+  })
+})
+
+test('widening a gathered thread keeps the sentence being read exactly where it is, draws the context fainter, and steps by sentence through it', () => {
+  const filler = (from: number) => Array.from({ length: 30 }, (_, i) => `Plain sentence ${from + i} says little here.`).join(' ')
+  const source = `${filler(0)} Before the swimmer came a long sentence that wraps across a line or two of text. The otter swam past the old mill and on under the bridge. After it the river was quiet again for a while. ${filler(100)} One more otter here. ${filler(200)}`
+  withCanvas(source, ({ engine, flushFrame, drawnText }) => {
+    const core = engine.setSearch('otter').thread
+    const focus = core[0]
+    engine.setSentence(focus, { snap: true })
+    const settle = () => { for (let i = 0; i < 120; i++) flushFrame() }
+    const shown = (r: number) => r === 0 ? core : Array.from(new Set(core.flatMap(s => Array.from({ length: 2 * r + 1 }, (_, k) => s - r + k)))).sort((a, b) => a - b)
+    const place = () => {
+      drawnText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      return drawnText.filter(entry => ['swam ', 'bridge.', 'mill '].includes(entry.text)).map(entry => `${entry.text}${entry.x.toFixed(0)},${entry.y.toFixed(0)}`).join(' ')
+    }
+    engine.setThread(shown(1), core)
+    settle()
+    const one = place()
+    expect(one.split(' ').length).toBeGreaterThanOrEqual(3)
+    const alphaOf = (word: string) => drawnText.filter(entry => entry.text === word).at(-1)!.alpha
+    expect(alphaOf('quiet ')).toBeLessThan(alphaOf('more '))
+    for (const r of [0, 2, 1, 3, 0, 1]) {
+      engine.setThread(shown(r), core)
+      expect(engine.getGlobalSentence()).toBe(focus)
+      settle()
+      expect(place()).toBe(one)
+    }
+    expect(engine.nextSentence()).toBe('ok')
+    expect(engine.getGlobalSentence()).toBe(focus + 1)
+  })
+})
+
+test('sorting a gather lines every match up in one column with the match being read held in place, steps row by row and block by block, and a click reads that match in book order', () => {
+  const filler = (from: number) => Array.from({ length: 12 }, (_, i) => `Plain sentence ${from + i} says little here.`).join(' ')
+  const lines = ['A grey otter swam fast.', 'The old otter slept.', 'One young otter swam home.', 'Here in the cold river an otter ate fish.', 'Then the otter swam off.']
+  const source = lines.map((line, i) => `${filler(i * 100)}\n\n${line}`).join('\n\n') + `\n\n${filler(900)}`
+  withCanvas(source, ({ engine, flushFrame, drawnText, click }) => {
+    const model = engine.getModel()
+    const found = engine.setSearch('otter')
+    expect(found.anchors).toHaveLength(5)
+    engine.setThread(found.thread)
+    const focus = found.sentences[3]
+    engine.goToGlobal(focus)
+    const settle = (frames = 150) => { for (let i = 0; i < frames; i++) flushFrame() }
+    settle()
+    const otters = () => {
+      drawnText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      return drawnText.filter(entry => entry.text === 'otter ')
+    }
+    const word = (text: string) => drawnText.filter(entry => entry.text === text)
+    otters()
+    const held = word('ate ')
+    expect(held).toHaveLength(1)
+
+    let picked = 0
+    engine.onRowPick = () => { picked++ }
+    engine.setConcordance(concordance(model, found.anchors, found.span, 'next'))
+    expect(engine.sorted()).toBe(true)
+    expect(engine.getGlobalSentence()).toBe(focus)
+    otters()
+    const first = word('ate ')
+    expect(first).toHaveLength(1)
+    expect(first[0].alpha).toBe(1)
+    expect(first[0].x).toBeCloseTo(held[0].x, 3)
+    expect(first[0].y).toBeCloseTo(held[0].y, 3)
+
+    settle()
+    const rows = otters()
+    expect(rows).toHaveLength(5)
+    expect(new Set(rows.map(entry => Math.round(entry.x))).size).toBe(1)
+    const ys = rows.map(entry => entry.y).sort((a, b) => a - b)
+    for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeCloseTo(ys[1] - ys[0], 3)
+    const after = drawnText.filter(entry => ['ate ', 'slept.', 'swam '].includes(entry.text)).sort((a, b) => a.y - b.y).map(entry => entry.text)
+    expect(after).toEqual(['ate ', 'slept.', 'swam ', 'swam ', 'swam '])
+    expect(drawnText.some(entry => entry.text === '3')).toBe(true)
+
+    engine.setZoom(0.2)
+    expect(engine.getZoom()).toBe(1)
+
+    expect(engine.getGlobalSentence()).toBe(focus)
+    expect(engine.nextSentence()).toBe('ok')
+    expect(engine.getGlobalSentence()).toBe(found.sentences[1])
+    expect(engine.stepBlock(1)).toBe(true)
+    expect(engine.getGlobalSentence()).toBe(found.sentences[0])
+    expect(engine.stepBlock(1)).toBe(true)
+    expect(engine.getGlobalSentence()).toBe(found.sentences[0])
+    engine.prevSentence()
+    expect(engine.stepBlock(-1)).toBe(true)
+    expect(engine.getGlobalSentence()).toBe(found.sentences[3])
+    settle()
+
+    const target = otters().sort((a, b) => a.y - b.y)[4]
+    click(target.x + 4, target.y + 4)
+    expect(picked).toBe(1)
+    expect(engine.getGlobalSentence()).toBe(found.sentences[4])
+    otters()
+    const before = word('off.')[0]
+    engine.setConcordance(null)
+    expect(engine.sorted()).toBe(false)
+    expect(engine.getGlobalSentence()).toBe(found.sentences[4])
+    otters()
+    const landed = word('off.')
+    expect(landed).toHaveLength(1)
+    expect(Math.abs(landed[0].y - before.y)).toBeLessThan(18)
+    settle()
+    otters()
+    const final = word('off.')[0]
+    expect(Math.abs(landed[0].x - before.x)).toBeLessThan(Math.abs(final.x - before.x) * 0.5 + 1e-6)
+    drawnText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const words = new Set(drawnText.map(entry => entry.text.trim()))
+    expect(words.has('Plain')).toBe(false)
+    expect(drawnText.filter(entry => entry.text === 'off.' && entry.alpha === 1)).toHaveLength(1)
   })
 })

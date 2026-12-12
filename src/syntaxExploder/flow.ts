@@ -118,6 +118,62 @@ export function buildFlow(words: Word[], widthIds: Int32Array): Flow {
   }
 }
 
+function firstAtLeast(values: Int32Array, count: number, target: number): number {
+  let lo = 0
+  let hi = count
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (values[mid] < target) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+export function sliceFlow(full: Flow, starts: Int32Array, ends: Int32Array, runs: number): Flow {
+  let count = 0
+  for (let r = 0; r < runs; r++) count += ends[r] - starts[r]
+  const words = new Array<Word>(count)
+  const widthId = new Int32Array(count)
+  const flags = new Uint8Array(count)
+  const breakRows = new Int32Array(count)
+  const blocks: number[] = []
+  const images: number[] = []
+  let at = 0
+  for (let r = 0; r < runs; r++) {
+    const a = starts[r]
+    const b = ends[r]
+    widthId.set(full.widthId.subarray(a, b), at)
+    flags.set(full.flags.subarray(a, b), at)
+    breakRows.set(full.breakRows.subarray(a, b), at)
+    for (let i = a; i < b; i++) words[at + i - a] = full.words[i]
+    if (at === 0 || words[at - 1].paragraphIndex !== full.words[a].paragraphIndex) blocks.push(at)
+    for (let k = firstAtLeast(full.blockStart, full.blockCount, a + 1); k < full.blockCount && full.blockStart[k] < b; k++) blocks.push(at + full.blockStart[k] - a)
+    for (let k = firstAtLeast(full.images, full.images.length, a); k < full.images.length && full.images[k] < b; k++) images.push(at + full.images[k] - a)
+    at += b - a
+    const last = at - 1
+    let f = flags[last] & ~(PARAGRAPH_END | JUMP)
+    const next = r + 1 < runs ? full.words[starts[r + 1]] : undefined
+    if (!next || next.paragraphIndex !== words[last].paragraphIndex) f |= PARAGRAPH_END
+    if (next && next.sentenceIndex > words[last].sentenceIndex + 1) f |= JUMP
+    flags[last] = f
+  }
+  blocks.push(count)
+  return {
+    words,
+    count,
+    widthId,
+    flags,
+    breakRows,
+    blockStart: Int32Array.from(blocks),
+    blockCount: blocks.length - 1,
+    images: Int32Array.from(images),
+    scales: full.scales,
+    idCount: full.idCount,
+    idScale: full.idScale,
+    idTail: full.idTail,
+  }
+}
+
 function emptyLayout(): FlowLayout {
   return {
     maxRow: 0,
@@ -192,9 +248,10 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
   let pinX = 0
   if (p.pin && Number.isInteger(p.pin.index) && p.pin.index >= 0 && p.pin.index < count) {
     const anchor = p.pin.index
+    const stop = gapRows > 0 ? PIN_STOP | JUMP : PIN_STOP
     let from = anchor
-    while (from > 0 && (flags[from - 1] & PIN_STOP) === 0) from--
-    if (from !== anchor) {
+    while (from > 0 && (flags[from - 1] & stop) === 0) from--
+    if (from !== anchor || (gapRows > 0 && anchor > 0 && (flags[anchor - 1] & JUMP) !== 0)) {
       pinFrom = from
       pinIndex = anchor
       const anchorWidth = flags[anchor] & IMAGE ? advanceOf(words[anchor].pixelWidth) : idAdvance[widthId[anchor]]

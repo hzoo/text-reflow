@@ -126,6 +126,13 @@ export function createRenderer(state: RenderState) {
     }
   }
 
+  function drawWordAt(w: Word, x: number, y: number) {
+    tmpPos.x = x
+    tmpPos.y = y + w.baselineShift * metrics.lineH
+    tmpPos.s = w.baseScale
+    drawWordText(w, tmpPos)
+  }
+
   function drawWordImage(w: Word, pos: WordPos) {
     const width = wordWidth(w) * pos.s
     const height = wordHeight(w) * pos.s
@@ -203,6 +210,7 @@ export function createRenderer(state: RenderState) {
     drawWordPlain,
     drawWordRedactRect,
     drawRunSettled,
+    drawWordAt,
     wordUnder,
     beginFrame: () => {
       lastFont = '' // Force update

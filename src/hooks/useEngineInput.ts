@@ -16,6 +16,9 @@ import {
   flashCue,
   document$,
   openSearch,
+  stepRadius,
+  cycleSort,
+  sortMode$,
 } from '../state/signals'
 import { pasteToast$ } from '../components/PasteToast'
 import { readFileToEntry, fetchUrlToEntry, normalizeUrlForJina } from '../state/library'
@@ -109,12 +112,18 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         }
         else if (e.key === 'ArrowRight' || key === 'l' || e.key === 'PageDown') { if (!engine.stepColumn(1)) deps.jumpParagraph(engine, 1) }
         else if (e.key === 'ArrowLeft' || key === 'h' || e.key === 'PageUp') { if (!engine.stepColumn(-1)) deps.jumpParagraph(engine, -1) }
-        else if (key === ']') deps.jumpHeading(engine, 1)
-        else if (key === '[') deps.jumpHeading(engine, -1)
+        else if (key === ']' || key === '[') {
+          const direction = key === ']' ? 1 : -1
+          if (engine.stepBlock(direction)) return
+          if (thread$.value.of !== 'none') stepRadius(direction)
+          else deps.jumpHeading(engine, direction)
+        }
         else if (e.key === 'Backspace') { e.preventDefault(); deps.walkJumps(engine, e.shiftKey ? 1 : -1) }
         else if (key === '/') { e.preventDefault(); openSearch() }
         else if (key === 'n' && stepTargets().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)
         else if (key === 'g') toggleThread()
+        else if (key === 's') cycleSort()
+        else if (e.key === 'Enter' && sortMode$.value !== 'book') sortMode$.value = 'book'
         else if (key === 'x') toggleMark()
         else if (key === 'c') {
           const text = e.shiftKey ? readingSentenceLink() : readingSentenceText()
@@ -136,6 +145,7 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         }
         else if (e.key === 'Escape') {
           if (controlsOpen$.value) controlsOpen$.value = false
+          else if (sortMode$.value !== 'book') sortMode$.value = 'book'
           else if (thread$.value.of !== 'none') unfoldThread()
           else if (searchOpen$.value) searchOpen$.value = false
           else engine.setZoom(1)
