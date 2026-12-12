@@ -270,7 +270,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const stripShow = new Map<number, number>()
   const RUNG_STEP = 0.5
   const RUNG_SLACK = 0.06
-  const TILE_FADE_S = 0.15
+  const TILE_FADE_S = 0.18
   let rungs = new Float64Array(8)
   let mapRung = 0
   let rung = 0
@@ -284,7 +284,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let drawnCentre = 0
   let mapFrom = 1
   const previewBox = new Float64Array(4)
-  const shotPreview = new Float64Array(4)
   const segAt = new Int32Array(6)
   let lineRuns: string[] = []
   const bars = new Map<number, SettledBars>()
@@ -1510,9 +1509,20 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       shotCtx.clearRect(0, 0, canvas.width, canvas.height)
     }
     shotCtx.drawImage(canvas, 0, 0)
+    if (previewBox[2] > 0) {
+      const dpr = canvas.width / Math.max(1, window.innerWidth)
+      shotCtx.clearRect(previewBox[0] * dpr, previewBox[1] * dpr, previewBox[2] * dpr, previewBox[3] * dpr)
+    }
     shotZoom = drawnZoom
-    shotPreview.set(previewBox)
     return true
+  }
+
+  function tileOut() {
+    return tileFade < 1 ? 1 - smooth(tileFade * 2) : 0
+  }
+
+  function tileIn() {
+    return tileFade < 1 ? smooth(tileFade * 2 - 1) : 1
   }
 
   function drawTileShot() {
@@ -1533,15 +1543,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const right = halfW + (animPadX + metrics.maxCols - halfW) * animZoom + 2
       ctx.rect(left * dpr, top * dpr, (right - left) * dpr, (bottom - top) * dpr)
     }
-    if (previewBox[2] > 0 || shotPreview[2] > 0) {
-      const left = Math.min(previewBox[2] > 0 ? previewBox[0] : Infinity, shotPreview[2] > 0 ? shotPreview[0] : Infinity)
-      const right = Math.max(previewBox[0] + previewBox[2], shotPreview[0] + shotPreview[2])
-      const top = Math.min(previewBox[2] > 0 ? previewBox[1] : Infinity, shotPreview[2] > 0 ? shotPreview[1] : Infinity)
-      const bottom = Math.max(previewBox[1] + previewBox[3], shotPreview[1] + shotPreview[3])
-      ctx.rect(left * dpr, top * dpr, (right - left) * dpr, (bottom - top) * dpr)
-    }
+    if (previewBox[2] > 0) ctx.rect(previewBox[0] * dpr, previewBox[1] * dpr, previewBox[2] * dpr, previewBox[3] * dpr)
     ctx.clip('evenodd')
-    ctx.globalAlpha = 1 - smooth(tileFade)
+    ctx.globalAlpha = tileOut()
     const k = animZoom / shotZoom
     const px = halfW * dpr
     const py = pivot * dpr
@@ -1665,7 +1669,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const bottom = renderState.viewBottom - animPadY - animPanY
     const lineH = metrics.lineH
     const centre = mapCentre()
-    const fade = tileFade < 1 ? smooth(tileFade) : 1
+    const fade = tileIn()
     const bounds = focused === null ? null : getSentenceRowBounds(focused)
     const focusK = focused === null ? -1 : focusColumn()
     for (let k = 0; k < colCount; k++) {
@@ -1712,7 +1716,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const below = strips ? 1 - stripFit(1) : 1
     const extTop = above < 1 ? firstLineAtRow(0, lines, top) : 0
     const extBottom = below < 1 ? firstLineAtRow(extTop, lines, top + stripSpan() / metrics.lineH) : lines
-    const fade = tileFade < 1 ? smooth(tileFade) : 1
+    const fade = tileIn()
     let n = 0
     segAt[n++] = extTop
     segAt[n++] = extBottom
@@ -1815,7 +1819,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function drawStrip(textAlpha: number) {
     const reach = stripReach()
-    const shown = enter * (1 - isolateAmount) * (tileFade < 1 ? smooth(tileFade) : 1)
+    const shown = enter * (1 - isolateAmount) * (tileIn())
     if (shown <= 0) return
     for (let j = -reach; j <= reach; j++) {
       if (j === 0) continue
@@ -2664,7 +2668,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (textAlpha < 1) drawPreview(1 - textAlpha)
     }
 
-    if (tileFade < 1 && shotLive) drawTileShot()
+    if (shotLive && tileOut() > 0) drawTileShot()
     drawnZoom = animZoom
     drawnCentre = mapCentre()
 
