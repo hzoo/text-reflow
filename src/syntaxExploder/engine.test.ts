@@ -1515,12 +1515,12 @@ test('gathering a near match holds every sentence of each place, and the marks c
   })
 })
 
-test('a click moves the focus at once, and a double-click hands over the word and returns to the sentence being read', () => {
+test('a click moves the focus at once, and a double-click goes there once and hands over the word', () => {
   const source = Array.from({ length: 30 }, (_, index) => `Line ${index} holds a sentence.`).join('\n')
   withCanvas(source, ({ engine, flushFrame, click, doubleClick, pendingTimers, drawnText }) => {
-    const picked: [string, boolean][] = []
+    const picked: string[] = []
     const jumps: number[] = []
-    engine.onWordPick = (text, undidClick) => picked.push([text, undidClick])
+    engine.onWordPick = (text) => picked.push(text)
     engine.onJump = (from) => jumps.push(from)
     flushFrame()
     const target = drawnText.filter(entry => entry.text === 'holds ')[4]
@@ -1533,14 +1533,18 @@ test('a click moves the focus at once, and a double-click hands over the word an
     jumps.length = 0
 
     doubleClick(target.x + 2, target.y + 4)
-    expect(engine.getGlobalSentence()).toBe(0)
-    expect(picked).toEqual([['holds ', true]])
+    expect(engine.getGlobalSentence()).toBe(4)
+    expect(picked).toEqual(['holds '])
     expect(jumps).toEqual([0])
 
+    engine.setSentence(0, { snap: true })
     for (let i = 0; i < 100; i++) flushFrame()
+    const focused: Array<number | null> = []
+    engine.onStateChange = (_beat, _style, sentence) => focused.push(sentence)
     doubleClick(own.x + 2, own.y + 4)
     expect(engine.getGlobalSentence()).toBe(0)
-    expect(picked).toEqual([['holds ', true], ['holds ', false]])
+    expect(focused).toEqual([])
+    expect(picked).toEqual(['holds ', 'holds '])
     expect(jumps).toEqual([0])
   })
 })
@@ -1554,7 +1558,7 @@ test('a double-click searches the word first clicked even when the text slid und
     const far = drawnText.find(entry => entry.text === 'Word9 ')!
     doubleClick(far.x + 2, far.y + 4, () => { for (let i = 0; i < 40; i++) flushFrame() })
     expect(picked).toEqual(['Word9 '])
-    expect(engine.getGlobalSentence()).toBe(0)
+    expect(engine.getGlobalSentence()).toBe(9)
   })
 })
 
