@@ -38,8 +38,8 @@ afterAll(() => {
   globalThis.setTimeout = priorSetTimeout
 })
 
-test('preferences saved by older versions load with retired settings ignored', () => {
-  const old = JSON.stringify({ beat: 'ladder', focusStyle: 'highlight', viewMode: 'paragraph', fullPush: true, fontSize: 30 })
+test('preferences saved by older versions load with the indent and motion settings ignored', () => {
+  const old = JSON.stringify({ beat: 'ladder', motionPreset: 'fluid', moveSpeed: 0.6, panSpeed: 0.6, focusSpeed: 0.6, focusStyle: 'highlight', viewMode: 'paragraph', fullPush: true, fontSize: 30 })
   expect(state.parsePrefs(old)).toEqual({ focusStyle: 'highlight', viewMode: 'paragraph', fullPush: true, fontSize: 30 })
 })
 

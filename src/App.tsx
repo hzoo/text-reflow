@@ -25,9 +25,6 @@ import {
   fullPush$,
   fontSizing$,
   focusStyle$,
-  moveSpeed$,
-  panSpeed$,
-  focusSpeed$,
   sentence$,
   globalSentence$,
   setReadingSentence,
@@ -121,9 +118,6 @@ export function App({ engine }: AppProps) {
     engine.setFocusStyle(focusStyle$.value)
     engine.setIsolate(viewMode$.value === 'paragraph' && !isMobile())
     engine.setFullFocusPush(fullPush$.value)
-    engine.setMoveSpeed(moveSpeed$.value)
-    engine.setPanSpeed(panSpeed$.value)
-    engine.setFocusSpeed(focusSpeed$.value)
   })
 
   // Sync scope with engine

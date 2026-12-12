@@ -94,6 +94,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   const theme = { ...lightTheme }
   const colorSchemeQuery = window.matchMedia?.('(prefers-color-scheme: dark)') ?? null
+  const reducedMotionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null
   const applyTheme = () => {
     Object.assign(theme, colorSchemeQuery?.matches ? darkTheme : lightTheme)
     invalidate()
@@ -259,9 +260,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const ZOOM_MIN_LINE_PX = 1.5
   const ZOOM_MIN_MAP_LINE_PX = 0.3
   const MAP_BLOCK_LINE_PX = 1.1
-  let moveSpeed = 1
-  let panSpeed = 1
-  let focusSpeed = 1
+  const PACE = 1.4
   const DIM_ALPHA = 0.35
   const SIDE_ALPHA = 0.2
   const NO_SPAN = { start: 0, end: 0 }
@@ -1046,7 +1045,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function stepWordAnimation(dt: number): boolean {
     // smoothing factor; dt-normalized
-    const k = -Math.expm1(LN_0_0001 * dt * moveSpeed)
+    const k = -Math.expm1(LN_0_0001 * dt * PACE)
     let active = false
 
     const words = visibleWords
@@ -1085,7 +1084,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     prevAnimStart = start; prevAnimEnd = end
 
     // smooth padY transition
-    const kPad = -Math.expm1(LN_0_001 * dt * panSpeed)
+    const kPad = -Math.expm1(LN_0_001 * dt * PACE)
     const dPad = metrics.padY - animPadY
     if (Math.abs(dPad) > EPS) active = true
     animPadY += dPad * kPad
@@ -2469,7 +2468,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function stepFocus(dt: number): boolean {
-    const k = -Math.expm1(LN_0_0001 * dt * focusSpeed)
+    const k = -Math.expm1(LN_0_0001 * dt * PACE)
     let active = false
 
     const words = visibleWords
@@ -2542,8 +2541,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
     const focused = hoveredSentenceGlobal()
     if (focused !== null && !focusFade.has(focused)) focusFade.set(focused, 0)
-    const rise = -Math.expm1(-dt * focusSpeed / 0.04)
-    const fall = -Math.expm1(-dt * focusSpeed / 0.075)
+    const rise = -Math.expm1(-dt * PACE / 0.04)
+    const fall = -Math.expm1(-dt * PACE / 0.075)
     for (const [sentence, amount] of focusFade) {
       if (sentence === focused) {
         if (amount < 1 - EPS) active = true
@@ -2706,7 +2705,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (!running) return
     rafId = 0
 
-    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
+    const dt = reducedMotionQuery?.matches ? 1 : Math.max(0, Math.min(0.05, (now - last) / 1000))
     last = now
 
     const wordAnim = stepWordAnimation(dt)
@@ -2882,9 +2881,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     goToLastSentence,
     setMaxWidth,
     getFontSize,
-    setMoveSpeed: (value: number) => { moveSpeed = Math.max(0.2, Math.min(3, value)) },
-    setPanSpeed: (value: number) => { panSpeed = Math.max(0.2, Math.min(3, value)) },
-    setFocusSpeed: (value: number) => { focusSpeed = Math.max(0.2, Math.min(3, value)) },
     getModel: () => model,
     getGlobalSentence: hoveredSentenceGlobal,
     setSentence,

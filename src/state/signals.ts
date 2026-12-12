@@ -26,9 +26,6 @@ type ReflowPrefs = {
   focusStyle: FocusStyleId
   viewMode: 'full' | 'paragraph'
   fullPush: boolean
-  moveSpeed: number
-  panSpeed: number
-  focusSpeed: number
   fontSize: number
   autoFont?: boolean
   width?: number
@@ -38,22 +35,12 @@ type ReflowPrefs = {
   liteVariant: 'scroll' | 'poster'
   liteFitUnit: 'sentence' | 'paragraph'
   litePosterAlign: 'center' | 'left'
-  motionPreset: MotionPreset
-}
-
-export type MotionPreset = 'fluid' | 'natural' | 'snappy' | 'instant'
-export const MOTION_PRESETS: Record<MotionPreset, { move: number; pan: number; focus: number }> = {
-  fluid: { move: 0.6, pan: 0.6, focus: 0.6 },
-  natural: { move: 1.0, pan: 1.0, focus: 1.0 },
-  snappy: { move: 1.8, pan: 1.8, focus: 1.8 },
-  instant: { move: 3.0, pan: 3.0, focus: 3.0 },
 }
 
 const DEFAULT_PREFS: ReflowPrefs = {
   focusStyle: 'gray', viewMode: 'full',
-  fullPush: false, moveSpeed: 1.8, panSpeed: 1.8, focusSpeed: 1.8, fontSize: 24,
+  fullPush: false, fontSize: 24,
   positions: {}, marks: {}, liteMode: true, liteVariant: 'poster', liteFitUnit: 'sentence', litePosterAlign: 'center',
-  motionPreset: 'snappy',
 }
 
 export const MAX_MARKS = 5000
@@ -77,7 +64,6 @@ export function sentenceText(words: readonly { displayText: string; spaceAfter: 
 }
 
 const FOCUS_STYLES: FocusStyleId[] = ['gray', 'redact', 'highlight', 'none']
-const MOTION_PRESET_IDS = Object.keys(MOTION_PRESETS)
 
 function loadPrefs(): Partial<ReflowPrefs> {
   try {
@@ -94,9 +80,6 @@ export function parsePrefs(raw: string | null): Partial<ReflowPrefs> {
     if (FOCUS_STYLES.includes(obj.focusStyle)) out.focusStyle = obj.focusStyle
     if (obj.viewMode === 'full' || obj.viewMode === 'paragraph') out.viewMode = obj.viewMode
     if (typeof obj.fullPush === 'boolean') out.fullPush = obj.fullPush
-    if (typeof obj.moveSpeed === 'number' && obj.moveSpeed > 0) out.moveSpeed = obj.moveSpeed
-    if (typeof obj.panSpeed === 'number' && obj.panSpeed > 0) out.panSpeed = obj.panSpeed
-    if (typeof obj.focusSpeed === 'number' && obj.focusSpeed > 0) out.focusSpeed = obj.focusSpeed
     if (typeof obj.fontSize === 'number' && obj.fontSize >= 8 && obj.fontSize <= 128) out.fontSize = Math.max(10, obj.fontSize)
     if (typeof obj.autoFont === 'boolean') out.autoFont = obj.autoFont
     if (typeof obj.width === 'number' && obj.width >= 200 && obj.width <= 4000) out.width = obj.width
@@ -113,7 +96,6 @@ export function parsePrefs(raw: string | null): Partial<ReflowPrefs> {
     if (obj.liteVariant === 'stories') out.liteVariant = 'poster'
     if (obj.liteFitUnit === 'sentence' || obj.liteFitUnit === 'paragraph') out.liteFitUnit = obj.liteFitUnit
     if (obj.litePosterAlign === 'center' || obj.litePosterAlign === 'left') out.litePosterAlign = obj.litePosterAlign
-    if (MOTION_PRESET_IDS.includes(obj.motionPreset)) out.motionPreset = obj.motionPreset
     return out
   } catch { return {} }
 }
@@ -141,10 +123,6 @@ export const debug$ = signal(false)
 export const viewMode$ = signal<'paragraph' | 'full'>(prefs.viewMode)
 export const chosenWidth$ = signal<number | null>(prefs.width ?? null)
 export const maxWidth$ = computed(() => chosenWidth$.value ?? (markdownMode$.value ? READER_WIDTH : DEFAULT_WIDTH))
-export const motionPreset$ = signal<MotionPreset>(prefs.motionPreset)
-export const moveSpeed$ = signal(prefs.moveSpeed)
-export const panSpeed$ = signal(prefs.panSpeed)
-export const focusSpeed$ = signal(prefs.focusSpeed)
 export const fullPush$ = signal(prefs.fullPush)
 const initiallyAuto = prefs.autoFont ?? (typeof window !== 'undefined' && isMobile())
 export const fontSizing$ = signal<FontSizing>(initiallyAuto ? { kind: 'auto' } : { kind: 'manual', size: prefs.fontSize })
@@ -170,16 +148,6 @@ export const liteMode$ = signal(prefs.liteMode)
 export const liteVariant$ = signal<'scroll' | 'poster'>(prefs.liteVariant)
 export const liteFitUnit$ = signal<'sentence' | 'paragraph'>(prefs.liteFitUnit)
 export const litePosterAlign$ = signal<'center' | 'left'>(prefs.litePosterAlign)
-
-// Sync motion speeds when preset changes
-effect(() => {
-  const preset = MOTION_PRESETS[motionPreset$.value]
-  if (preset) {
-    moveSpeed$.value = preset.move
-    panSpeed$.value = preset.pan
-    focusSpeed$.value = preset.focus
-  }
-})
 
 // Engine state signals (updated from engine callbacks)
 export const focusStyle$ = signal<FocusStyleId>(prefs.focusStyle)
@@ -393,9 +361,6 @@ effect(() => {
     focusStyle: focusStyle$.value,
     viewMode: viewMode$.value,
     fullPush: fullPush$.value,
-    moveSpeed: moveSpeed$.value,
-    panSpeed: panSpeed$.value,
-    focusSpeed: focusSpeed$.value,
     fontSize: fontSize$.value,
     autoFont: fontSizing$.value.kind === 'auto',
     ...(chosenWidth$.value === null ? {} : { width: chosenWidth$.value }),
@@ -405,7 +370,6 @@ effect(() => {
     liteVariant: liteVariant$.value,
     liteFitUnit: liteFitUnit$.value,
     litePosterAlign: litePosterAlign$.value,
-    motionPreset: motionPreset$.value,
   }
   if (pendingSave) clearTimeout(pendingSave.timer)
   pendingSave = { timer: setTimeout(flushPrefs, 500), prefs: current }

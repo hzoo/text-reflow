@@ -10,7 +10,6 @@ import {
   maxWidth$,
   chosenWidth$,
   flushPrefs,
-  motionPreset$,
   fullPush$,
   fontSizing$,
   setManualFontSize,
@@ -202,24 +201,6 @@ function StyleTab() {
         </div>
       </section>
 
-      <section class="flex flex-col gap-2.5">
-        <Label>Motion</Label>
-        <div class="grid grid-cols-4 gap-1.5 w-full bg-btn-bg/80 p-1.5 rounded-xl border border-hud-border/10 shadow-inset">
-          {(['fluid', 'natural', 'snappy', 'instant'] as const).map(id => (
-            <button
-              key={id}
-              onClick={() => { motionPreset$.value = id }}
-              class={`h-7 rounded-lg text-[11px] font-bold capitalize transition-all duration-200 ${
-                motionPreset$.value === id
-                  ? 'bg-accent text-bg shadow-sm scale-[0.98]'
-                  : 'text-muted hover:text-accent hover:bg-btn-bg'
-              }`}
-            >
-              {id}
-            </button>
-          ))}
-        </div>
-      </section>
     </div>
   )
 }
