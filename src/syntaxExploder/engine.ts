@@ -267,6 +267,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const SIDE_ALPHA = 0.2
   const NO_SPAN = { start: 0, end: 0 }
   let sideShow = 1
+  const stripShow = new Map<number, number>()
   let pieceFrom = 0
   let pieceTo = 0
   let pieceStrip = 0
@@ -1329,14 +1330,42 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return Math.ceil((stripTop() + j * stripSpan()) / metrics.lineH)
   }
 
-  function stripFit(j: number) {
-    if (j === 0) return 1
-    if (scope.mode !== 'full' || sentenceFollowMode !== 'center') return 0
+  function stripFits(j: number) {
+    if (scope.mode !== 'full' || sentenceFollowMode !== 'center') return false
     const halfW = window.innerWidth / 2
     const reach = halfW / stripZoom()
     const left = animPadX + j * columnPitch()
-    const shown = Math.min(halfW + reach, left + metrics.maxCols) - Math.max(halfW - reach, left)
-    return smooth(2 * shown / metrics.maxCols - 1) * sideShow
+    return left >= halfW - reach && left + metrics.maxCols <= halfW + reach
+  }
+
+  function stripReach() {
+    return Math.ceil(window.innerWidth / (2 * stripZoom() * columnPitch())) + 1
+  }
+
+  function stepStrips(dt: number) {
+    const reach = stripReach()
+    let moving = false
+    for (const j of stripShow.keys()) if (Math.abs(j) > reach) stripShow.delete(j)
+    for (let j = -reach; j <= reach; j++) {
+      if (j === 0) continue
+      const target = stripFits(j) ? 1 : 0
+      const shown = stripShow.get(j) ?? 0
+      if (shown === target) continue
+      const next = shown + (target - shown) * -Math.expm1(-dt / 0.12)
+      if (Math.abs(target - next) < 0.005) {
+        if (target === 0) stripShow.delete(j)
+        else stripShow.set(j, 1)
+      } else {
+        stripShow.set(j, next)
+        moving = true
+      }
+    }
+    return moving
+  }
+
+  function stripFit(j: number) {
+    if (j === 0) return 1
+    return (stripShow.get(j) ?? 0) * sideShow
   }
 
   function stripAt(x: number) {
@@ -1579,7 +1608,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function drawStrip(textAlpha: number) {
-    const reach = Math.ceil(window.innerWidth / (2 * animZoom * columnPitch())) + 1
+    const reach = stripReach()
     const shown = enter * (1 - isolateAmount)
     if (shown <= 0) return
     for (let j = -reach; j <= reach; j++) {
@@ -2189,6 +2218,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       sideShow += (1 - sideShow) * -Math.expm1(-dt / 0.12)
       if (sideShow > 0.995) sideShow = 1
     }
+
+    if (laidOut() && stepStrips(dt)) active = true
 
     const wasShowingAll = isolateAmount < 0.01
     if (enter < 1) {

@@ -1193,6 +1193,30 @@ test('in a wide window the text above the screen continues dimmer in a column on
   })
 })
 
+test('a side column is painted only once all of it fits on screen, at every zoom', () => {
+  withCanvas(numbered, ({ engine, flushFrame, focusSentence, resize, screenText }) => {
+    const pitch = 720 + 720 * 0.12
+    for (const [width, zoom] of [[1800, 1], [2400, 1], [2400, 0.8], [2400, 0.55], [2400, 0.4]]) {
+      resize(width, 600)
+      focusSentence(150)
+      engine.setZoom(zoom)
+      for (let i = 0; i < 300; i++) flushFrame()
+      screenText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      const left = width / 2 - (width / 2) / zoom
+      const right = width / 2 + (width / 2) / zoom
+      const middle = width / 2 - 360
+      for (const entry of settledNumbers(screenText)) {
+        const x = width / 2 + (entry.x - width / 2) / zoom
+        const column = Math.floor((x - middle) / pitch + 0.5)
+        expect(middle + column * pitch).toBeGreaterThanOrEqual(left - 1)
+        expect(middle + column * pitch + 720).toBeLessThanOrEqual(right + 1)
+      }
+    }
+  })
+})
+
 test('the sentence being read is painted in exactly the same place whether or not side columns are showing', () => {
   const focusAt = (width: number) => {
     let painted: string[] = []
