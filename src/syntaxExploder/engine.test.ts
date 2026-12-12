@@ -13,6 +13,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   click: (x: number, y: number) => void
   move: (x: number, y: number) => void
   paintErrors: string[]
+  paintCalls: () => number
   images: TestImage[]
   drawnImages: { width: number; height: number }[]
   drawnText: { text: string; x: number; y: number; alpha: number }[]
@@ -31,6 +32,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   const bars: { x: number; y: number; width: number; height: number }[] = []
   const screenBars: { x: number; y: number; width: number; height: number; alpha: number }[] = []
   const paintErrors: string[] = []
+  let paintCalls = 0
   const finite = (call: string, ...values: number[]) => {
     if (!values.every(Number.isFinite) && paintErrors.length < 20) paintErrors.push(`${call}(${values.join(', ')})`)
   }
@@ -65,9 +67,17 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
     translate(x: number, y: number) { matrix = { k: matrix.k, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k } },
     scale(x: number) { scales.push(x); matrix = { ...matrix, k: matrix.k * x } },
     fillRect(x: number, y: number, width: number, height: number) {
+      paintCalls++
+      this.bar(x, y, width, height)
+    },
+    bar(x: number, y: number, width: number, height: number) {
       finite('fillRect', x, y, width, height)
       bars.push({ x, y, width, height })
       screenBars.push({ x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: width * matrix.k, height: height * matrix.k, alpha: this.globalAlpha })
+    },
+    fill(path: TestPath) {
+      paintCalls++
+      for (const [x, y, width, height] of path.rects) this.bar(x, y, width, height)
     },
     fillText(text: string, x: number, y: number) {
       finite('fillText', x, y)
@@ -89,6 +99,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   const globals = {
     window: testWindow,
     Image: class extends TestImage { constructor() { super(); images.push(this) } },
+    Path2D: TestPath,
     requestAnimationFrame: (fn: FrameRequestCallback) => { frames.set(++nextFrameId, fn); return nextFrameId },
     cancelAnimationFrame: (id: number) => frames.delete(id),
     setTimeout: (fn: () => void) => { timers.set(++nextTimerId, fn); return nextTimerId },
@@ -122,6 +133,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       click: (offsetX, offsetY) => listeners.get('click')?.({ offsetX, offsetY }),
       move: (offsetX, offsetY) => listeners.get('mousemove')?.({ offsetX, offsetY }),
       paintErrors,
+      paintCalls: () => paintCalls,
       images,
       drawnImages,
       drawnText,
@@ -138,6 +150,13 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       else Reflect.deleteProperty(globalThis, key)
     }
   }
+}
+
+class TestPath {
+  static made = 0
+  constructor() { TestPath.made++ }
+  rects: [number, number, number, number][] = []
+  rect(x: number, y: number, width: number, height: number) { this.rects.push([x, y, width, height]) }
 }
 
 class TestImage {
@@ -492,6 +511,32 @@ test('zooming all the way out lays a long text out as side-by-side columns that 
     expect(right - left).toBeGreaterThan(700)
     expect(Math.abs((left + right) / 2 - 512)).toBeLessThan(40)
     expect(new Set(screenBars.map(bar => Math.round(bar.x / 20))).size).toBeGreaterThan(8)
+  })
+})
+
+test('moving the pointer over a settled map repaints its bars in far fewer calls than it has lines, without rebuilding them', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, move, screenBars, paintCalls }) => {
+    focusSentence(40)
+    flushFrame()
+    engine.toggleOverview()
+    for (let i = 0; i < 300; i++) flushFrame()
+    screenBars.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const painted = screenBars.map(bar => `${bar.x},${bar.y},${bar.width},${bar.height}`)
+    const made = TestPath.made
+    for (let i = 0; i < 20; i++) {
+      move(60 + i * 45, 80 + (i * 97) % 440)
+      const before = paintCalls()
+      flushFrame()
+      expect(paintCalls() - before).toBeLessThan(painted.length / 4)
+    }
+    screenBars.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    expect(painted.length).toBeGreaterThan(200)
+    expect(TestPath.made).toBe(made)
+    expect(screenBars.map(bar => `${bar.x},${bar.y},${bar.width},${bar.height}`)).toEqual(expect.arrayContaining(painted))
   })
 })
 
@@ -1148,6 +1193,30 @@ test('in a wide window the text above the screen continues dimmer in a column on
   })
 })
 
+test('a side column is painted only once all of it fits on screen, at every zoom', () => {
+  withCanvas(numbered, ({ engine, flushFrame, focusSentence, resize, screenText }) => {
+    const pitch = 720 + 720 * 0.12
+    for (const [width, zoom] of [[1800, 1], [2400, 1], [2400, 0.8], [2400, 0.55], [2400, 0.4]]) {
+      resize(width, 600)
+      focusSentence(150)
+      engine.setZoom(zoom)
+      for (let i = 0; i < 300; i++) flushFrame()
+      screenText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      const left = width / 2 - (width / 2) / zoom
+      const right = width / 2 + (width / 2) / zoom
+      const middle = width / 2 - 360
+      for (const entry of settledNumbers(screenText)) {
+        const x = width / 2 + (entry.x - width / 2) / zoom
+        const column = Math.floor((x - middle) / pitch + 0.5)
+        expect(middle + column * pitch).toBeGreaterThanOrEqual(left - 1)
+        expect(middle + column * pitch + 720).toBeLessThanOrEqual(right + 1)
+      }
+    }
+  })
+})
+
 test('the sentence being read is painted in exactly the same place whether or not side columns are showing', () => {
   const focusAt = (width: number) => {
     let painted: string[] = []
@@ -1191,6 +1260,27 @@ test('a click on a sentence in a side column reads it next and slides it into th
     expect(settled.x).toBeGreaterThanOrEqual(840)
     expect(settled.x).toBeLessThan(1560)
     expect(Math.abs(settled.y - 300)).toBeLessThan(30)
+  })
+})
+
+test('a click on a link in a side column opens it, and a click beside it reads that sentence', () => {
+  const url = 'https://example.com/side'
+  const linked = Array.from({ length: 300 }, (_, i) => i === 220 ? `Line ${i} holds a [[link:${url}]]portal[[/link]] here.` : `Line ${i} holds a sentence.`).join('\n')
+  withCanvas(linked, ({ engine, flushFrame, focusSentence, resize, click, screenText, openedUrls }) => {
+    resize(2400, 600)
+    focusSentence(200)
+    for (let i = 0; i < 300; i++) flushFrame()
+    screenText.length = 0
+    engine.setFocusStyle('gray')
+    flushFrame()
+    const link = screenText.find(entry => entry.text.startsWith('portal'))!
+    expect(link.x).toBeGreaterThan(1560 + 64)
+    click(link.x + 2, link.y + 4)
+    expect(openedUrls).toEqual([url])
+    expect(engine.getGlobalSentence()).toBe(200)
+    click(link.x - 40, link.y + 4)
+    expect(openedUrls).toEqual([url])
+    expect(engine.getGlobalSentence()).toBe(220)
   })
 })
 

@@ -48,6 +48,12 @@ function sameScope(a: LayoutScope, b: LayoutScope): boolean {
     && a.sentenceOffset === b.sentenceOffset && a.sentenceCount === b.sentenceCount
 }
 
+type SettledBars = { toLine: number; focusStart: number; focusEnd: number; path: Path2D; apart: number[] }
+
+export function columnGutter(maxCols: number) {
+  return Math.max(64, maxCols * 0.12)
+}
+
 export function createEngine({ canvas, words: initialModel, fontFamily: fontOverride, maxContentWidth: maxWidthOverride, fontSizing }: EngineOpts) {
   const context = canvas.getContext('2d')
   if (!context) throw new Error('2D context not available')
@@ -261,10 +267,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const SIDE_ALPHA = 0.2
   const NO_SPAN = { start: 0, end: 0 }
   let sideShow = 1
+  const stripShow = new Map<number, number>()
   let pieceFrom = 0
   let pieceTo = 0
   let pieceStrip = 0
   let lineRuns: string[] = []
+  const bars = new Map<number, SettledBars>()
+  let barsEpoch = -1
+  let barsThin = 0
   let lineRunsEpoch = -1
   const focusFade = new Map<number, number>()
   let wrapPin: { word: Word; x: number } | null = null
@@ -1104,7 +1114,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function columnPitch() {
-    return metrics.maxCols + Math.max(64, metrics.maxCols * 0.12)
+    return metrics.maxCols + columnGutter(metrics.maxCols)
   }
 
   function sectionScaleOf(words: Word[]) {
@@ -1320,14 +1330,42 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return Math.ceil((stripTop() + j * stripSpan()) / metrics.lineH)
   }
 
-  function stripFit(j: number) {
-    if (j === 0) return 1
-    if (scope.mode !== 'full' || sentenceFollowMode !== 'center') return 0
+  function stripFits(j: number) {
+    if (scope.mode !== 'full' || sentenceFollowMode !== 'center') return false
     const halfW = window.innerWidth / 2
     const reach = halfW / stripZoom()
     const left = animPadX + j * columnPitch()
-    const shown = Math.min(halfW + reach, left + metrics.maxCols) - Math.max(halfW - reach, left)
-    return smooth(2 * shown / metrics.maxCols - 1) * sideShow
+    return left >= halfW - reach && left + metrics.maxCols <= halfW + reach
+  }
+
+  function stripReach() {
+    return Math.ceil(window.innerWidth / (2 * stripZoom() * columnPitch())) + 1
+  }
+
+  function stepStrips(dt: number) {
+    const reach = stripReach()
+    let moving = false
+    for (const j of stripShow.keys()) if (Math.abs(j) > reach) stripShow.delete(j)
+    for (let j = -reach; j <= reach; j++) {
+      if (j === 0) continue
+      const target = stripFits(j) ? 1 : 0
+      const shown = stripShow.get(j) ?? 0
+      if (shown === target) continue
+      const next = shown + (target - shown) * -Math.expm1(-dt / 0.12)
+      if (Math.abs(target - next) < 0.005) {
+        if (target === 0) stripShow.delete(j)
+        else stripShow.set(j, 1)
+      } else {
+        stripShow.set(j, next)
+        moving = true
+      }
+    }
+    return moving
+  }
+
+  function stripFit(j: number) {
+    if (j === 0) return 1
+    return (stripShow.get(j) ?? 0) * sideShow
   }
 
   function stripAt(x: number) {
@@ -1570,7 +1608,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function drawStrip(textAlpha: number) {
-    const reach = Math.ceil(window.innerWidth / (2 * animZoom * columnPitch())) + 1
+    const reach = stripReach()
     const shown = enter * (1 - isolateAmount)
     if (shown <= 0) return
     for (let j = -reach; j <= reach; j++) {
@@ -1998,6 +2036,31 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return best ? localOf(best.sentenceIndex) : null
   }
 
+  function settledBars(fromLine: number, toLine: number, thin: number, focus: { start: number; end: number }): SettledBars {
+    if (barsEpoch !== epoch || barsThin !== thin || bars.size > 256) {
+      bars.clear()
+      barsEpoch = epoch
+      barsThin = thin
+    }
+    const known = bars.get(fromLine)
+    if (known && known.toLine === toLine && known.focusStart === focus.start && known.focusEnd === focus.end) return known
+    const words = visibleWords
+    const { lineStart, lineRow, lineLeft, lineRight } = layout!
+    const lineH = metrics.lineH
+    const path = new Path2D()
+    const apart: number[] = []
+    for (let l = fromLine; l < toLine; l++) {
+      const a = lineStart[l]
+      const b = lineStart[l + 1]
+      const first = words[a]
+      if ((a < focus.end && b > focus.start) || (b - 1 > a && words[b - 1].imageUrl) || first.imageUrl || first.baseScale > SCALE_EPS) apart.push(l)
+      else path.rect(lineLeft[l], lineRow[l] * lineH + (lineH - thin) / 2, Math.max(1, lineRight[l] - lineLeft[l]), thin)
+    }
+    const made = { toLine, focusStart: focus.start, focusEnd: focus.end, path, apart }
+    bars.set(fromLine, made)
+    return made
+  }
+
   function drawSettledBars(fromLine: number, toLine: number, focused: number | null, alpha: number) {
     const words = visibleWords
     const { lineStart, lineRow, lineLeft, lineRight } = layout!
@@ -2005,8 +2068,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const thin = Math.min(lineH * 0.85, Math.max(lineH * 0.3, 0.8 / animZoom))
     const dimmed = hoveredSentenceGlobal() !== null && focusStyle !== 'none' ? 0.3 : 0.55
     const focus = focused === null ? NO_SPAN : sentenceSpan(focused)
+    const { path, apart } = settledBars(fromLine, toLine, thin, focus)
+    const x = animPadX
+    const y = animPadY + animPanY
     ctx.fillStyle = theme.text
-    for (let l = fromLine; l < toLine; l++) {
+    ctx.globalAlpha = alpha * dimmed
+    ctx.translate(x, y)
+    ctx.fill(path)
+    ctx.translate(-x, -y)
+    for (const l of apart) {
       const a = lineStart[l]
       const b = lineStart[l + 1]
       if ((a < focus.end && b > focus.start) || (b - 1 > a && words[b - 1].imageUrl)) {
@@ -2015,16 +2085,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         continue
       }
       const first = words[a]
-      const y = animPadY + animPanY + lineRow[l] * lineH
+      ctx.fillStyle = theme.text
       if (first.imageUrl) {
         ctx.globalAlpha = alpha * dimmed
-        ctx.fillRect(animPadX + lineLeft[l], y, first.imageW, first.imageH)
+        ctx.fillRect(x + lineLeft[l], y + lineRow[l] * lineH, first.imageW, first.imageH)
         continue
       }
-      const heading = first.baseScale > SCALE_EPS
-      const height = heading ? Math.min(lineH * 0.85, thin * 1.8) : thin
-      ctx.globalAlpha = alpha * (heading ? Math.min(1, dimmed * 1.8) : dimmed)
-      ctx.fillRect(animPadX + lineLeft[l], y + (lineH - height) / 2, Math.max(1, lineRight[l] - lineLeft[l]), height)
+      const height = Math.min(lineH * 0.85, thin * 1.8)
+      ctx.globalAlpha = alpha * Math.min(1, dimmed * 1.8)
+      ctx.fillRect(x + lineLeft[l], y + lineRow[l] * lineH + (lineH - height) / 2, Math.max(1, lineRight[l] - lineLeft[l]), height)
     }
     ctx.globalAlpha = 1
     ctx.fillStyle = theme.text
@@ -2150,6 +2219,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       if (sideShow > 0.995) sideShow = 1
     }
 
+    if (laidOut() && stepStrips(dt)) active = true
+
     const wasShowingAll = isolateAmount < 0.01
     if (enter < 1) {
       active = true
@@ -2268,7 +2339,25 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.restore()
   }
 
-  const linkUnder = (x: number, y: number) => animZoom < 0.98 ? null : wordUnder(x, y)?.linkUrl ?? null
+  function stripWordAt(px: number, py: number): Word | null {
+    const words = visibleWords
+    if (words.length === 0 || !laidOut()) return null
+    const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX
+    const strip = stripAt(x)
+    if (strip === 0) return null
+    const localX = x - strip * columnPitch()
+    const row = (pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY + strip * stripSpan()) / metrics.lineH
+    const from = firstWordAtRow(0, words.length, Math.floor(row) - 2)
+    const to = firstWordAtRow(from, words.length, Math.floor(row) + 1)
+    ensureWords(from, to)
+    for (let i = from; i < to; i++) {
+      const w = words[i]
+      if (localX >= w.targetX && localX <= w.targetX + w.pixelWidth && row >= w.targetY && row <= w.targetY + wordRowSpan(w)) return w
+    }
+    return null
+  }
+
+  const linkUnder = (x: number, y: number) => animZoom < 0.98 ? null : (wordUnder(x, y) ?? stripWordAt(x, y))?.linkUrl ?? null
 
   const onClick = (e: MouseEvent) => {
     const link = linkUnder(e.offsetX, e.offsetY)
