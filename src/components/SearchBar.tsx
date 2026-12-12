@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'preact/hooks'
-import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, searchResult$, suggestions$, thread$, toggleThread } from '../state/signals'
+import { gatherRadius$, globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, searchResult$, suggestions$, thread$, toggleThread } from '../state/signals'
+import { DEFAULT_RADIUS, RADIUS_ALL } from '../syntaxExploder/gather'
+import { useScrubber } from '../hooks/useScrubber'
 
 const PER_KIND = 3
 
@@ -7,6 +9,15 @@ export function SearchBar({ onStep, onPick }: { onStep: (direction: -1 | 1) => v
   const input = useRef<HTMLInputElement>(null)
   const open = searchOpen$.value
   const focusRequest = searchFocus$.value
+  const radius = gatherRadius$.value
+  const scrub = useScrubber({
+    min: 0,
+    max: RADIUS_ALL,
+    step: 1,
+    getValue: () => gatherRadius$.peek(),
+    setValue: (value: number) => { gatherRadius$.value = value },
+    defaultVal: DEFAULT_RADIUS,
+  })
 
   useEffect(() => {
     if (focusRequest === 0) return
@@ -84,6 +95,15 @@ export function SearchBar({ onStep, onPick }: { onStep: (direction: -1 | 1) => v
         }}
       />
       <span class="text-[11px] text-hint tabular-nums whitespace-nowrap">{count}</span>
+      {hits.length > 0 && (
+        <span
+          title="Sentences kept around each match · drag or [ ]"
+          onPointerDown={gathered ? scrub.onPointerDown : undefined}
+          class={`w-7 text-center text-[11px] tabular-nums whitespace-nowrap select-none touch-none ${gathered ? `cursor-ew-resize ${scrub.active ? 'text-accent' : 'text-hint hover:text-accent'}` : 'invisible'}`}
+        >
+          {radius >= RADIUS_ALL ? 'all' : `±${radius}`}
+        </span>
+      )}
       {hits.length > 0 && (
         <button
           type="button"

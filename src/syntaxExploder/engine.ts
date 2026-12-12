@@ -266,6 +266,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let focusSpeed = 1
   const DIM_ALPHA = 0.35
   const SIDE_ALPHA = 0.2
+  const CONTEXT_ALPHA = 0.6
   const NO_SPAN = { start: 0, end: 0 }
   let sideShow = 1
   const stripShow = new Map<number, number>()
@@ -334,6 +335,8 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let hoverCol = -1
   let thread: Int32Array | null = null
   let threadWords: Word[] = []
+  let threadCore: Uint8Array | null = null
+  let threadCoreCount = 0
   let enter = 1
   let enterAnchor = -1
   let omitSentence = -1
@@ -955,6 +958,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       internWidthTokens()
       thread = null
       threadWords = []
+      threadCore = null
       sections = null
       preview = null
       hoverSentence = -1
@@ -1864,7 +1868,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (start >= end) return
     const alpha = textAlpha * mul
     if (textAlpha < 1) drawLineBars(words, start, end, focused, (1 - textAlpha) * enter * mul)
-    if (enter === 1 && omitSentence < 0 && (focused === null || (focusStyle === 'none' && isolateAmount === 0))) {
+    if (enter === 1 && omitSentence < 0 && !threadCore && (focused === null || (focusStyle === 'none' && isolateAmount === 0))) {
       ctx.globalAlpha = alpha
       for (let i = start; i < end; i++) drawWordPlain(words[i])
     } else {
@@ -1873,13 +1877,15 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
         const sentence = words[from].sentenceIndex
         let to = from + 1
         while (to < end && words[to].sentenceIndex === sentence) to++
-        const shown = paragraphAlpha(words[from].paragraphIndex) * (sentence === enterAnchor ? 1 : enter)
+        const amount = focusFade.get(sentence) ?? 0
+        const context = threadCore && !threadCore[sentence] ? CONTEXT_ALPHA + (1 - CONTEXT_ALPHA) * amount : 1
+        const shown = paragraphAlpha(words[from].paragraphIndex) * (sentence === enterAnchor ? 1 : enter) * context
         if (shown > 0.01 && sentence !== omitSentence) {
           if (focusStyle === 'none' || focused === null) {
             ctx.globalAlpha = alpha * shown
             for (let i = from; i < to; i++) drawWordPlain(words[i])
           } else {
-            drawSentenceRun(words, from, to, focusFade.get(sentence) ?? 0, alpha * shown)
+            drawSentenceRun(words, from, to, amount, alpha * shown)
           }
         }
         from = to
@@ -2207,23 +2213,33 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.globalAlpha = 1
   }
 
-  function setThread(sentences: readonly number[] | null): boolean {
+  function setThread(sentences: readonly number[] | null, core: readonly number[] | null = sentences): boolean {
     const next = sentences && sentences.length > 0 && scope.mode === 'full' ? Int32Array.from(sentences) : null
     if (!next && !thread) return false
-    if (next && thread && next.length === thread.length && next.every((sentence, i) => sentence === thread![i])) return true
+    const nextCore = next && core && core.length < next.length ? core : null
+    const sameCore = nextCore === null ? threadCore === null : threadCore !== null && nextCore.length === threadCoreCount && nextCore.every(sentence => threadCore![sentence] === 1)
+    if (next && thread && next.length === thread.length && sameCore && next.every((sentence, i) => sentence === thread![i])) return true
     const focused = hoveredSentenceGlobal()
     const oldOrigin = animPadY + animPanY
-    const target = next ? next[focused === null ? 0 : threadIndexFrom(focused, next)] : focused
+    const target = next ? next[focused === null ? 0 : Math.min(next.length - 1, threadIndexFrom(focused, next))] : focused
     const anchor = target !== null && target === focused && !mapOn() ? target : -1
     if (running) captureFade(anchor)
     const full = keptPin ?? (thread ? null : { pin: wrapPin })
+    if (thread && next && anchor >= 0) pinFocusedSentence()
+    const held = thread && next && anchor >= 0 ? wrapPin : null
+    threadCore = null
+    if (nextCore) {
+      threadCore = new Uint8Array(model.sentenceCount)
+      for (const sentence of nextCore) threadCore[sentence] = 1
+      threadCoreCount = nextCore.length
+    }
     thread = next
     if (next && focused !== null && target !== null && target !== focused) onJump?.(focused, target)
     threadWords = []
     if (next) for (let i = 0; i < next.length; i++) for (const w of model.wordsBySentence[next[i]] ?? []) threadWords.push(w)
     applyScope(scope)
     hoveredSentence = target === null ? null : clampIndex(localOf(target), sentenceCountInScope)
-    wrapPin = next ? null : full?.pin ?? null
+    wrapPin = next ? held : full?.pin ?? null
     zoom = 1
     layoutCurrentBeat(true, false)
     wrapPin = null

@@ -52,6 +52,7 @@ import {
   marks$,
   stepTargets,
   threadSentences$,
+  shownSentences$,
   flashCue,
   arrival$,
 } from './state/signals'
@@ -159,7 +160,7 @@ export function App({ engine }: AppProps) {
     const thread = thread$.value
     const hits = searchHits$.value
     if (thread.of === 'search' && hits.length === 0) unfoldThread()
-    else engineRef.current.setThread(threadSentences$.value)
+    else engineRef.current.setThread(shownSentences$.value, threadSentences$.value)
   })
 
   useSignalEffect(() => {
@@ -418,9 +419,13 @@ function jumpParagraph(engine: Engine, direction: -1 | 1) {
     moveScopedParagraph(engine, direction)
     return
   }
-  if (engine.inThread()) {
-    if (direction === 1) engine.nextSentence()
-    else engine.prevSentence()
+  const core = threadSentences$.peek()
+  if (core && engine.inThread()) {
+    const from = globalSentence$.peek() ?? -1
+    let at = 0
+    while (at < core.length && core[at] <= from) at++
+    const target = direction === 1 ? core[at] : core[(core[at - 1] === from ? at - 1 : at) - 1]
+    if (target !== undefined) goToSentence(engine, target)
     return
   }
   const counts = sentenceCounts$.value

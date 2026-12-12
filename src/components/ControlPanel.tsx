@@ -394,7 +394,7 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       ['↑  K', 'Previous sentence'],
       ['→  L', 'Next paragraph'],
       ['←  H', 'Start of paragraph, then previous'],
-      [']  [', 'Next or previous heading'],
+      [']  [', 'Next or previous heading, when not gathered'],
       ['Click', 'Read from that sentence'],
       ['⌫  ⇧⌫', 'Back to where you jumped from, or forward again'],
       ['X', 'Mark this sentence'],
@@ -411,6 +411,8 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       ['Enter  N', 'Next match, or next mark'],
       ['⇧Enter  ⇧N', 'Previous match, or previous mark'],
       ['G', 'Gather the matches, or your marks; Esc to unfold'],
+      ['[  ]', 'When gathered, fewer or more sentences around each match'],
+      ['→  ←', 'When gathered, next or previous match'],
     ],
   },
   {

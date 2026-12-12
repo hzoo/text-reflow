@@ -2,6 +2,7 @@ import { signal, computed, effect, batch } from '@preact/signals'
 import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, extractMetadata, type DocumentModel } from '../syntaxExploder/document'
 import { suggestSteps, type Suggestions } from '../syntaxExploder/suggest'
 import { NO_SEARCH, type SearchResult } from '../syntaxExploder/search'
+import { RADIUS_ALL, clampRadius, widen } from '../syntaxExploder/gather'
 import { sentenceLink, type SentenceAnchor } from './sentenceLink'
 import { type BeatId, type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
@@ -260,6 +261,27 @@ export function toggleThread() {
 export const threadSentences$ = computed<readonly number[] | null>(() => {
   const thread = thread$.value
   return thread.of === 'search' ? searchResult$.value.thread : thread.of === 'marks' ? thread.sentences : null
+})
+
+const RADIUS_KEY = 'reflow-gather-radius'
+function loadRadius(): number {
+  try { return clampRadius(JSON.parse(sessionStorage.getItem(RADIUS_KEY) ?? 'null')) } catch { return clampRadius(null) }
+}
+export const gatherRadius$ = signal(loadRadius())
+effect(() => {
+  const radius = gatherRadius$.value
+  try { sessionStorage.setItem(RADIUS_KEY, String(radius)) } catch {}
+})
+export function stepRadius(direction: -1 | 1) {
+  gatherRadius$.value = clampRadius(gatherRadius$.peek() + direction)
+}
+
+export const shownSentences$ = computed<readonly number[] | null>(() => {
+  const core = threadSentences$.value
+  const radius = gatherRadius$.value
+  if (!core || radius >= RADIUS_ALL) return null
+  const { sentenceCount, wordsBySentence } = document$.value
+  return widen(core, radius, sentenceCount, sentence => (wordsBySentence[sentence]?.[0]?.baseScale ?? 1) > 1.01)
 })
 
 export function stepTargets(): readonly number[] {

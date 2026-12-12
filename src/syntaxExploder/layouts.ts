@@ -7,17 +7,21 @@ function widthOf(w: Word): number {
   return Number.isFinite(w.pixelWidth) ? Math.max(1, w.pixelWidth) : 1
 }
 
-function resolvePin(words: Word[], pin: LayoutContext['pin'], maxWidth: number): Pin | null {
+function jumpsAfter(words: Word[], index: number, gapRows: number): boolean {
+  return gapRows > 0 && index >= 0 && words[index + 1] !== undefined && words[index + 1].sentenceIndex > words[index].sentenceIndex + 1
+}
+
+function resolvePin(words: Word[], pin: LayoutContext['pin'], maxWidth: number, gapRows: number): Pin | null {
   if (!pin) return null
   const anchor = words[pin.index]
   if (!anchor) return null
   let from = pin.index
   while (from > 0) {
     const before = words[from - 1]
-    if (before.breakAfter || before.imageUrl || before.paragraphIndex !== anchor.paragraphIndex) break
+    if (before.breakAfter || before.imageUrl || before.paragraphIndex !== anchor.paragraphIndex || jumpsAfter(words, from - 1, gapRows)) break
     from--
   }
-  if (from === pin.index) return null
+  if (from === pin.index && !jumpsAfter(words, pin.index - 1, gapRows)) return null
   return { from, index: pin.index, x: Math.min(pin.x, maxWidth - widthOf(anchor)) }
 }
 
@@ -63,7 +67,7 @@ function layoutPixels({ model, metrics, words: overrideWords, paragraphBreakRows
   let x = 0
   let indent = 0
   let maxRow = 0
-  const pin = resolvePin(words, requestedPin, maxWidth)
+  const pin = resolvePin(words, requestedPin, maxWidth, gapRows)
 
   for (let i = 0; i < words.length; i++) {
     if (pin && i === pin.from) {

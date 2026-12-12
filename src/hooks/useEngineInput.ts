@@ -16,6 +16,7 @@ import {
   flashCue,
   document$,
   openSearch,
+  stepRadius,
 } from '../state/signals'
 import { pasteToast$ } from '../components/PasteToast'
 import { readFileToEntry, fetchUrlToEntry, normalizeUrlForJina } from '../state/library'
@@ -111,8 +112,11 @@ export function useEngineInput(deps: UseEngineInputDeps) {
         }
         else if (e.key === 'ArrowRight' || key === 'l' || e.key === 'PageDown') { if (!engine.stepColumn(1)) deps.jumpParagraph(engine, 1) }
         else if (e.key === 'ArrowLeft' || key === 'h' || e.key === 'PageUp') { if (!engine.stepColumn(-1)) deps.jumpParagraph(engine, -1) }
-        else if (key === ']') deps.jumpHeading(engine, 1)
-        else if (key === '[') deps.jumpHeading(engine, -1)
+        else if (key === ']' || key === '[') {
+          const direction = key === ']' ? 1 : -1
+          if (thread$.value.of !== 'none') stepRadius(direction)
+          else deps.jumpHeading(engine, direction)
+        }
         else if (e.key === 'Backspace') { e.preventDefault(); deps.walkJumps(engine, e.shiftKey ? 1 : -1) }
         else if (key === '/') { e.preventDefault(); openSearch() }
         else if (key === 'n' && stepTargets().length > 0) deps.stepSearch(engine, e.shiftKey ? -1 : 1)

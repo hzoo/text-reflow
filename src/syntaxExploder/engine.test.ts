@@ -1670,3 +1670,35 @@ test('a double-click on a link opens it once', () => {
     expect(engine.getGlobalSentence()).toBe(0)
   })
 })
+
+test('widening a gathered thread keeps the sentence being read exactly where it is, draws the context fainter, and steps by sentence through it', () => {
+  const filler = (from: number) => Array.from({ length: 30 }, (_, i) => `Plain sentence ${from + i} says little here.`).join(' ')
+  const source = `${filler(0)} Before the swimmer came a long sentence that wraps across a line or two of text. The otter swam past the old mill and on under the bridge. After it the river was quiet again for a while. ${filler(100)} One more otter here. ${filler(200)}`
+  withCanvas(source, ({ engine, flushFrame, drawnText }) => {
+    const core = engine.setSearch('otter').thread
+    const focus = core[0]
+    engine.setSentence(focus, { snap: true })
+    const settle = () => { for (let i = 0; i < 120; i++) flushFrame() }
+    const shown = (r: number) => r === 0 ? core : Array.from(new Set(core.flatMap(s => Array.from({ length: 2 * r + 1 }, (_, k) => s - r + k)))).sort((a, b) => a - b)
+    const place = () => {
+      drawnText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      return drawnText.filter(entry => ['swam ', 'bridge.', 'mill '].includes(entry.text)).map(entry => `${entry.text}${entry.x.toFixed(1)},${entry.y.toFixed(1)}`).join(' ')
+    }
+    engine.setThread(shown(1), core)
+    settle()
+    const one = place()
+    expect(one.split(' ').length).toBeGreaterThanOrEqual(3)
+    const alphaOf = (word: string) => drawnText.filter(entry => entry.text === word).at(-1)!.alpha
+    expect(alphaOf('quiet ')).toBeLessThan(alphaOf('more '))
+    for (const r of [0, 2, 1, 3, 0, 1]) {
+      engine.setThread(shown(r), core)
+      expect(engine.getGlobalSentence()).toBe(focus)
+      settle()
+      expect(place()).toBe(one)
+    }
+    expect(engine.nextSentence()).toBe('ok')
+    expect(engine.getGlobalSentence()).toBe(focus + 1)
+  })
+})

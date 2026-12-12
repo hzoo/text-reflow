@@ -197,9 +197,10 @@ export function measureFlow(flow: Flow, p: FlowParams, reuse?: FlowLayout): Flow
   let pinX = 0
   if (p.pin && Number.isInteger(p.pin.index) && p.pin.index >= 0 && p.pin.index < count) {
     const anchor = p.pin.index
+    const stop = gapRows > 0 ? PIN_STOP | JUMP : PIN_STOP
     let from = anchor
-    while (from > 0 && (flags[from - 1] & PIN_STOP) === 0) from--
-    if (from !== anchor) {
+    while (from > 0 && (flags[from - 1] & stop) === 0) from--
+    if (from !== anchor || (gapRows > 0 && anchor > 0 && (flags[anchor - 1] & JUMP) !== 0)) {
       pinFrom = from
       pinIndex = anchor
       const anchorWidth = flags[anchor] & IMAGE ? advanceOf(words[anchor].pixelWidth) : idAdvance[widthId[anchor]]
