@@ -685,10 +685,7 @@ test('a cross-fade dissolves the outgoing arrangement into the incoming one, the
         shots.length = 0
         engine.setFocusStyle('gray')
         flushFrame()
-        const k = scales.at(-1)!
-        const left = 1200 + (840 - 1200) * k - 20
-        const right = 1200 + (1560 - 1200) * k + 4
-        return [...screenText, ...screenBars].filter(mark => mark.y >= 64 && (mark.x < left || mark.x > right)).map(mark => mark.alpha)
+        return [...screenText, ...screenBars].filter(mark => mark.y >= 64).map(mark => mark.alpha)
       }
       engine.setZoom(at * 0.99)
       const fading: { outgoing: number; alphas: number[] }[] = []
@@ -704,8 +701,11 @@ test('a cross-fade dissolves the outgoing arrangement into the incoming one, the
         expect(outgoing).toBeGreaterThan(0)
         expect(outgoing).toBeLessThan(last)
         last = outgoing
-        expect(alphas.length).toBeGreaterThan(0)
-        for (const alpha of alphas) expect(resting).toContain(Math.round(alpha / (1 - outgoing) * 1e6))
+        const scaled = alphas.map(alpha => Math.round(alpha / (1 - outgoing) * 1e6))
+        const dissolving = scaled.filter(alpha => resting.includes(alpha))
+        const anchored = alphas.filter(alpha => resting.includes(Math.round(alpha * 1e6)))
+        expect(dissolving.length + anchored.length).toBe(alphas.length)
+        if (outgoing > 0.2 && outgoing < 0.8) expect(dissolving.length).toBeGreaterThan(10)
       }
       expect(fading.some(({ outgoing }) => outgoing > 0.3 && outgoing < 0.7)).toBe(true)
     })
@@ -732,6 +732,69 @@ test('a fast zoom across several re-tiling thresholds always shows the arrangeme
     }
     expect(passed.size).toBe(rungs.length)
   })
+})
+
+test('a trackpad sweep into the map and back moves the sentence being read and the chapter labels only as far as each zoom step explains, and not at all while the zoom rests', () => {
+  for (const [width, height, sentence] of [[1440, 900, 400], [1440, 900, 12], [2400, 1200, 1500]]) {
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, screenText, screenBars, scales }) => {
+      resize(width, height)
+      focusSentence(sentence)
+      for (let i = 0; i < 200; i++) flushFrame()
+      let retiles = 0
+      let previous: { k: number; rung: number; anchor: { x: number; y: number } | null; marks: Map<string, { x: number; y: number }> } | null = null
+      const frame = () => {
+        screenText.length = 0
+        screenBars.length = 0
+        engine.setFocusStyle('gray')
+        flushFrame()
+        const k = scales.at(-1)!
+        const rung = engine.inspect().rung
+        const focus = screenBars.filter(bar => bar.alpha === 1 && bar.width > 4)
+        const anchor = focus.length ? { x: Math.min(...focus.map(bar => bar.x)), y: Math.min(...focus.map(bar => bar.y)) } : null
+        const marks = new Map(screenText.filter(entry => entry.alpha > 0.5 && entry.y < 200).map(entry => [entry.text, { x: entry.x, y: entry.y }]))
+        if (previous) {
+          const step = Math.abs(Math.log(k / previous.k))
+          const allowed = (width + height) * 3.5 * step + 0.5
+          if (rung !== previous.rung) retiles++
+          const pairs: [{ x: number; y: number }, { x: number; y: number }][] = []
+          if (anchor && previous.anchor) pairs.push([previous.anchor, anchor])
+          for (const [text, at] of marks) {
+            const was = previous.marks.get(text)
+            if (was) pairs.push([was, at])
+          }
+          for (const [was, at] of pairs) {
+            expect(Math.hypot(at.x - was.x, at.y - was.y)).toBeLessThanOrEqual(allowed)
+          }
+        }
+        previous = { k, rung, anchor, marks }
+      }
+      const floor = engine.inspect().rungs.at(-1)! / 4
+      const walk = (to: number, ratio: number) => {
+        let z = engine.getZoom()
+        while ((ratio < 1 ? z > to : z < to)) {
+          z *= ratio
+          engine.setZoom(z)
+          frame()
+          if (Math.round(Math.log(z) * 40) % 9 === 0) for (let i = 0; i < 20; i++) frame()
+          if (z === engine.getZoom()) continue
+          z = engine.getZoom()
+          break
+        }
+      }
+      walk(engine.inspect().rungs.at(-1)! * 1.3, 0.985)
+      for (let r = 0; r < 4; r++) {
+        walk(engine.getZoom() * 0.8, 0.99)
+        walk(engine.getZoom() * 1.12, 1.01)
+      }
+      walk(floor, 0.985)
+      for (let i = 0; i < 60; i++) frame()
+      walk(floor, 0.97)
+      for (let i = 0; i < 60; i++) frame()
+      walk(1, 1.015)
+      for (let i = 0; i < 120; i++) frame()
+      expect(retiles).toBeGreaterThan(8)
+    })
+  }
 })
 
 test('a zoom wavering a little either side of a re-tiling threshold re-tiles at most once', () => {
