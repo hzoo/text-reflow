@@ -48,6 +48,10 @@ function sameScope(a: LayoutScope, b: LayoutScope): boolean {
     && a.sentenceOffset === b.sentenceOffset && a.sentenceCount === b.sentenceCount
 }
 
+export function columnGutter(maxCols: number) {
+  return Math.max(64, maxCols * 0.12)
+}
+
 export function createEngine({ canvas, words: initialModel, fontFamily: fontOverride, maxContentWidth: maxWidthOverride, fontSizing }: EngineOpts) {
   const context = canvas.getContext('2d')
   if (!context) throw new Error('2D context not available')
@@ -1104,7 +1108,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function columnPitch() {
-    return metrics.maxCols + Math.max(64, metrics.maxCols * 0.12)
+    return metrics.maxCols + columnGutter(metrics.maxCols)
   }
 
   function sectionScaleOf(words: Word[]) {
