@@ -1,3 +1,11 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
 exports[`in a window too narrow for a second column, reading, stepping, swiping, clicking and a slight zoom paint exactly what they always did 1`] = `"1qtlij6x16ys4"`;
+
+exports[`the settled map paints the same bars, labels, ticks, marks and preview it always did 1`] = `
+[
+  "3kmr631du1iao",
+  "1frtpqgusxlkr",
+  "i78weng1gzjx",
+]
+`;
