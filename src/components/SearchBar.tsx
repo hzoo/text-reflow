@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks'
-import { gatherRadius$, globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, searchResult$, suggestions$, thread$, toggleThread } from '../state/signals'
+import { cycleSort, gatherRadius$, globalSentence$, sortMode$, searchFocus$, searchHits$, searchOpen$, searchQuery$, searchResult$, suggestions$, thread$, toggleThread } from '../state/signals'
 import { DEFAULT_RADIUS, RADIUS_ALL } from '../syntaxExploder/gather'
 import { useScrubber } from '../hooks/useScrubber'
 
@@ -37,6 +37,7 @@ export function SearchBar({ onStep, onPick }: { onStep: (direction: -1 | 1) => v
   const picked = offered.indexOf(query)
   const offering = offered.length > 0 && (query === '' || picked >= 0)
   const gathered = thread$.value.of !== 'none'
+  const sorted = sortMode$.value === 'book' ? null : sortMode$.value
   const here = globalSentence$.value ?? -1
   const position = hits.indexOf(here)
   const count = query.trim() === ''
@@ -95,7 +96,15 @@ export function SearchBar({ onStep, onPick }: { onStep: (direction: -1 | 1) => v
         }}
       />
       <span class="text-[11px] text-hint tabular-nums whitespace-nowrap">{count}</span>
-      {hits.length > 0 && (
+      {hits.length > 0 && (sorted ? (
+        <span
+          title={`Sorted by the word ${sorted === 'next' ? 'after' : 'before'} · S`}
+          onClick={cycleSort}
+          class="w-7 text-center text-[11px] whitespace-nowrap select-none cursor-pointer text-accent"
+        >
+          {sorted === 'next' ? '→' : '←'}
+        </span>
+      ) : (
         <span
           title="Sentences kept around each match · drag or [ ]"
           onPointerDown={gathered ? scrub.onPointerDown : undefined}
@@ -103,7 +112,7 @@ export function SearchBar({ onStep, onPick }: { onStep: (direction: -1 | 1) => v
         >
           {radius >= RADIUS_ALL ? 'all' : `±${radius}`}
         </span>
-      )}
+      ))}
       {hits.length > 0 && (
         <button
           type="button"

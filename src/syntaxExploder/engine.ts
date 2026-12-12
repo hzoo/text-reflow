@@ -1,9 +1,10 @@
 import type { BeatId, FocusStyleId, Metrics } from './experiments'
 import { createRenderer, type CanvasTheme } from './engine-render'
-import { blockOfRow, blockOfWord, buildFlow, lineAtRow, measureFlow, placeBlock, type Flow, type FlowLayout, type FlowParams } from './flow'
+import { blockOfRow, blockOfWord, buildFlow, lineAtRow, measureFlow, placeBlock, sliceFlow, type Flow, type FlowLayout, type FlowParams } from './flow'
 import type { DocumentModel, Word } from './document'
 import { NO_SEARCH, search, searchText as searchTextOf, type SearchResult } from './search'
 import { computeNextIndex, computePrevIndex, computeLastIndex, clampIndex } from './engine-sentences'
+import { blockStep, rowNear, type Concordance } from './concordance'
 
 type ImageCacheEntry = {
   img: HTMLImageElement
@@ -267,6 +268,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const DIM_ALPHA = 0.35
   const SIDE_ALPHA = 0.2
   const CONTEXT_ALPHA = 0.6
+  const FAINT_ALPHA = 0.35
   const NO_SPAN = { start: 0, end: 0 }
   let sideShow = 1
   const stripShow = new Map<number, number>()
@@ -335,11 +337,18 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let hoverCol = -1
   let thread: Int32Array | null = null
   let threadWords: Word[] = []
+  let threadSequence: Sequence | null = null
   let threadCore: Uint8Array | null = null
   let threadCoreCount = 0
   let enter = 1
-  let enterAnchor = -1
-  let omitSentence = -1
+  let pinFrom = 0
+  let pinTo = 0
+  let omitting = false
+  let kwic: Concordance | null = null
+  let kwicRow = 0
+  let kwicColumn = 0
+  let kwicShift = 0
+  let onRowPick: (() => void) | null = null
   let shot: HTMLCanvasElement | null = null
   const THREAD_GAP_ROWS = 3
   const PREVIEW_HEIGHT = 64
@@ -464,6 +473,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function sequenceFor(words: Word[]): Sequence {
     if (words === model.words && fullSequence) return fullSequence
+    if (words === threadWords && threadSequence) return threadSequence
     const flow = buildFlow(words, widthIds)
     const next = { flow, placed: new Int32Array(flow.blockCount), units: -1, sectionScale: -1 }
     if (words === model.words) fullSequence = next
@@ -711,6 +721,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function hoveredSentenceGlobal(): number | null {
+    if (kwic) return kwic.sentences[kwicRow]
     if (hoveredSentence == null) return null
     return thread ? thread[hoveredSentence] : sentenceOffset + hoveredSentence
   }
@@ -746,7 +757,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   internWidthTokens()
   sequence = sequenceFor(visibleWords)
 
-  const { drawWordPlain, drawWordRedactRect, drawRunSettled, wordUnder, beginFrame } = createRenderer(renderState)
+  const { drawWordPlain, drawWordRedactRect, drawRunSettled, drawWordAt, wordUnder, beginFrame } = createRenderer(renderState)
 
   function contentFits(): boolean {
     const availableHeight = window.innerHeight - bottomReserve - 32
@@ -856,7 +867,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     updateVerticalPadding()
 
     // AFTER: Restore anchor position (stable focus), otherwise center
-    if (anchorScreenY != null && anchorSentence != null) {
+    if (anchorScreenY != null && anchorSentence != null && !kwic) {
       const { minRow, maxRow } = getSentenceRowBounds(anchorSentence)
       if (minRow !== Infinity) {
         const newCenterRow = (minRow + maxRow + 1) / 2
@@ -869,7 +880,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       updatePanForSentence()
     }
 
-    if (useAnchor && oldLineH > 0 && metrics.lineH > 0) {
+    if (useAnchor && !kwic && oldLineH > 0 && metrics.lineH > 0) {
       const rowScale = oldLineH / metrics.lineH
       const rowShift = (oldAnimPadY + oldAnimPanY - metrics.padY - panY) / metrics.lineH
       const xScale = fontSize / oldFontSize
@@ -958,7 +969,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       internWidthTokens()
       thread = null
       threadWords = []
+      threadSequence = null
       threadCore = null
+      kwic = null
       sections = null
       preview = null
       hoverSentence = -1
@@ -1063,7 +1076,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     let active = false
 
     const words = visibleWords
-    const { start, end } = hotRange()
+    const { start, end } = kwic ? NO_SPAN : hotRange()
+
+    if (kwicShift !== 0) {
+      active = true
+      kwicShift *= 1 + Math.expm1(LN_0_001 * dt * panSpeed)
+      if (Math.abs(kwicShift) < 0.05) kwicShift = 0
+    }
 
     // Animate words in hot range
     for (let i = start; i < end; i++) {
@@ -1095,7 +1114,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const w = words[i]
       w.animX = w.targetX; w.animY = w.targetY
     }
-    prevAnimStart = start; prevAnimEnd = end
+    if (!kwic) {
+      prevAnimStart = start
+      prevAnimEnd = end
+    }
 
     // smooth padY transition
     const kPad = -Math.expm1(LN_0_001 * dt * panSpeed)
@@ -1658,7 +1680,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function inMap() {
-    return colCount >= 2 && rungFor(zoom, rung) === mapRung
+    return !kwic && colCount >= 2 && rungFor(zoom, rung) === mapRung
   }
 
   function focusAtRow(row: number, lo: number, hi: number, direction: number) {
@@ -1681,6 +1703,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function scrollBy(deltaPx: number, direct: boolean): boolean {
+    if (kwic) return scrollRows(deltaPx, direct)
     const focused = hoveredSentenceGlobal()
     if (sentenceFollowMode !== 'center' || scope.mode !== 'full' || mapOn() || focused === null || visibleWords.length === 0) return false
     const lineH = metrics.lineH
@@ -1868,19 +1891,20 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     if (start >= end) return
     const alpha = textAlpha * mul
     if (textAlpha < 1) drawLineBars(words, start, end, focused, (1 - textAlpha) * enter * mul)
-    if (enter === 1 && omitSentence < 0 && !threadCore && (focused === null || (focusStyle === 'none' && isolateAmount === 0))) {
+    if (enter === 1 && !omitting && !threadCore && (focused === null || (focusStyle === 'none' && isolateAmount === 0))) {
       ctx.globalAlpha = alpha
       for (let i = start; i < end; i++) drawWordPlain(words[i])
     } else {
       let from = start
       while (from < end) {
         const sentence = words[from].sentenceIndex
+        const held = pinned(words[from])
         let to = from + 1
-        while (to < end && words[to].sentenceIndex === sentence) to++
+        while (to < end && words[to].sentenceIndex === sentence && pinned(words[to]) === held) to++
         const amount = focusFade.get(sentence) ?? 0
         const context = threadCore && !threadCore[sentence] ? CONTEXT_ALPHA + (1 - CONTEXT_ALPHA) * amount : 1
-        const shown = paragraphAlpha(words[from].paragraphIndex) * (sentence === enterAnchor ? 1 : enter) * context
-        if (shown > 0.01 && sentence !== omitSentence) {
+        const shown = paragraphAlpha(words[from].paragraphIndex) * (held ? 1 : enter) * context
+        if (shown > 0.01 && !(omitting && held)) {
           if (focusStyle === 'none' || focused === null) {
             ctx.globalAlpha = alpha * shown
             for (let i = from; i < to; i++) drawWordPlain(words[i])
@@ -2086,7 +2110,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function setZoom(next: number) {
-    const clamped = Number.isFinite(next) ? Math.max(minZoom(), Math.min(1, next)) : 1
+    const clamped = Number.isFinite(next) && !kwic ? Math.max(minZoom(), Math.min(1, next)) : 1
     if (clamped === zoom) return
     zoom = clamped
     reportZoom()
@@ -2132,13 +2156,13 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
           at = start + hits[h] - firstToken
         }
         const w = words[at]
-        if (hiddenByIsolate(w) || w.sentenceIndex === omitSentence) continue
+        if (hiddenByIsolate(w) || (omitting && pinned(w))) continue
         if (settled && at >= placedEnd) {
           const b = blockOfWord(sequence.flow, at)
           ensureBlock(b)
           placedEnd = blockStart[b + 1]
         }
-        if (enter < 1) ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * (w.sentenceIndex === enterAnchor ? 1 : enter) * scale
+        if (enter < 1) ctx.globalAlpha = (pass === 0 ? markAlpha : textAlpha) * (pinned(w) ? 1 : enter) * scale
         if (pass === 1) {
           drawWordPlain(w, settled)
           continue
@@ -2172,12 +2196,12 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const w = model.wordsBySentence[marks[m]]?.[0]
       if (!w || w.tokenIndex < firstToken) continue
       if (w.tokenIndex > lastToken) break
-      if ((thread && localOf(w.sentenceIndex) < 0) || hiddenByIsolate(w) || w.sentenceIndex === omitSentence) continue
+      if ((thread && localOf(w.sentenceIndex) < 0) || hiddenByIsolate(w) || (omitting && pinned(w))) continue
       if (settled) {
         const index = indexInFlow(w)
         ensureWords(index, index + 1)
       }
-      ctx.globalAlpha = (w.sentenceIndex === enterAnchor ? 1 : enter) * scale
+      ctx.globalAlpha = (pinned(w) ? 1 : enter) * scale
       ctx.fillRect(x, originY + (settled ? w.targetY * lineH : w.animY * lineH + w.focusDy) + (lineH - height) / 2, width, height)
     }
     ctx.globalAlpha = 1
@@ -2223,7 +2247,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     const oldOrigin = animPadY + animPanY
     const target = next ? next[focused === null ? 0 : Math.min(next.length - 1, threadIndexFrom(focused, next))] : focused
     const anchor = target !== null && target === focused && !mapOn() ? target : -1
-    if (running) captureFade(anchor)
+    if (running && !kwic) captureSentence(anchor)
     const full = keptPin ?? (thread ? null : { pin: wrapPin })
     if (thread && next && anchor >= 0) pinFocusedSentence()
     const held = thread && next && anchor >= 0 ? wrapPin : null
@@ -2236,7 +2260,28 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     thread = next
     if (next && focused !== null && target !== null && target !== focused) onJump?.(focused, target)
     threadWords = []
-    if (next) for (let i = 0; i < next.length; i++) for (const w of model.wordsBySentence[next[i]] ?? []) threadWords.push(w)
+    threadSequence = null
+    if (next) {
+      const full = sequenceFor(model.words)
+      const starts = new Int32Array(next.length)
+      const ends = new Int32Array(next.length)
+      let runs = 0
+      for (let i = 0; i < next.length; i++) {
+        const words = model.wordsBySentence[next[i]]
+        if (!words || words.length === 0) continue
+        const a = words[0].tokenIndex
+        const b = words[words.length - 1].tokenIndex + 1
+        if (runs > 0 && a === ends[runs - 1] && next[i] === next[i - 1] + 1) ends[runs - 1] = b
+        else {
+          starts[runs] = a
+          ends[runs] = b
+          runs++
+        }
+      }
+      const flow = sliceFlow(full.flow, starts, ends, runs)
+      threadWords = flow.words
+      threadSequence = { flow, placed: new Int32Array(flow.blockCount), units: full.units, sectionScale: -1 }
+    }
     applyScope(scope)
     hoveredSentence = target === null ? null : clampIndex(localOf(target), sentenceCountInScope)
     wrapPin = next ? held : full?.pin ?? null
@@ -2244,6 +2289,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     layoutCurrentBeat(true, false)
     wrapPin = null
     if (next) keptPin = full
+    if (kwic) {
+      notifyStateChange()
+      invalidate()
+      return true
+    }
     animPadY = metrics.padY
     animPanY = panY
     const shift = (oldOrigin - animPadY - animPanY) / metrics.lineH
@@ -2266,10 +2316,16 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return true
   }
 
-  function captureFade(anchor: number) {
-    omitSentence = anchor
+  function pinned(w: Word) {
+    return w.tokenIndex >= pinFrom && w.tokenIndex < pinTo
+  }
+
+  function captureFade(from: number, to: number) {
+    pinFrom = from
+    pinTo = to
+    omitting = true
     draw()
-    omitSentence = -1
+    omitting = false
     shot ??= canvas.ownerDocument?.createElement('canvas') ?? null
     if (shot) {
       shot.width = canvas.width
@@ -2277,10 +2333,262 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       shot.getContext('2d')?.drawImage(canvas, 0, 0)
     }
     enter = 0
-    enterAnchor = anchor
+  }
+
+  function captureSentence(sentence: number) {
+    const words = sentence < 0 ? undefined : model.wordsBySentence[sentence]
+    if (words && words.length > 0) captureFade(words[0].tokenIndex, words[words.length - 1].tokenIndex + 1)
+    else captureFade(0, 0)
+  }
+
+  function focusRow(row: number) {
+    freeScrollUntil = 0
+    hoverSentence = -1
+    kwicRow = Math.max(0, Math.min(kwic!.tokens.length - 1, row))
+    updatePanForSentence()
+    notifyStateChange()
+    invalidate()
+  }
+
+  function stepBlock(direction: -1 | 1): boolean {
+    if (!kwic) return false
+    focusRow(blockStep(kwic, kwicRow, direction))
+    return true
+  }
+
+  function rowAt(py: number): number {
+    const y = pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY - camY
+    const row = Math.floor(y / metrics.lineH)
+    return row >= 0 && row < kwic!.tokens.length ? row : -1
+  }
+
+  function scrollRows(deltaPx: number, direct: boolean): boolean {
+    const lineH = metrics.lineH
+    const centre = pivotY() - metrics.padY
+    const next = Math.max(centre - (kwic!.tokens.length - 0.5) * lineH, Math.min(centre - 0.5 * lineH, panY - deltaPx / animZoom))
+    if (direct) animPanY += next - panY
+    panY = next
+    freeScrollUntil = performance.now() + 140
+    const row = Math.max(0, Math.min(kwic!.tokens.length - 1, Math.floor((centre - panY) / lineH)))
+    if (row !== kwicRow) {
+      kwicRow = row
+      notifyStateChange()
+    }
+    invalidate()
+    return true
+  }
+
+  function advanceOf(w: Word): number {
+    if (w.imageUrl) return 0
+    const id = widthIds[w.tokenIndex]
+    if (unitWidths[id] === 0) {
+      unitWidths[id] = measureUnitWidth(w)
+      beginFrame()
+    }
+    const width = unitWidths[id] * Math.max(1, Math.round(fontSize * w.baseScale)) + (headingTail(w) ? metrics.spaceW : 0)
+    return Number.isFinite(width) ? Math.max(1, width) : 1
+  }
+
+  function inkOf(w: Word): number {
+    return advanceOf(w) - (w.spaceAfter && !headingTail(w) ? metrics.spaceW : 0)
+  }
+
+  function bookLine(word: Word): { from: number; to: number } {
+    const index = laidOut() ? indexInFlow(word) : -1
+    if (index < 0) return { from: 0, to: 0 }
+    const words = visibleWords
+    ensureWords(index, index + 1)
+    let a = index
+    while (a > 0 && words[a - 1].sentenceIndex === word.sentenceIndex) {
+      ensureWords(a - 1, a)
+      if (words[a - 1].targetY !== word.targetY) break
+      a--
+    }
+    let b = index + 1
+    while (b < words.length && words[b].sentenceIndex === word.sentenceIndex) {
+      ensureWords(b, b + 1)
+      if (words[b].targetY !== word.targetY) break
+      b++
+    }
+    return { from: words[a].tokenIndex, to: words[b - 1].tokenIndex + 1 }
+  }
+
+  function setConcordance(next: Concordance | null) {
+    if (next && next.tokens.length === 0) next = null
+    if (next === kwic) return
+    const lineH = metrics.lineH
+    if (next && !kwic) {
+      const row = rowNear(next, hoveredSentenceGlobal())
+      const word = model.words[next.tokens[row]]
+      const index = laidOut() && !mapOn() && animZoom > 0.98 ? indexInFlow(word) : -1
+      let top = pivotY() - lineH / 2 - camY
+      let x = metrics.maxCols * 0.42
+      let line = { from: 0, to: 0 }
+      if (index >= 0) {
+        ensureWords(index, index + 1)
+        top = animPadY + animPanY + word.animY * lineH + word.focusDy
+        x = word.animX
+        line = bookLine(word)
+      }
+      if (running) captureFade(line.from, line.to)
+      kwicColumn = Math.round(Math.max(metrics.maxCols * 0.3, Math.min(metrics.maxCols * 0.6, x)))
+      kwicShift = x - kwicColumn
+      kwic = next
+      kwicRow = row
+      zoom = 1
+      reportZoom()
+      freeScrollUntil = 0
+      animPanY = top - animPadY - row * lineH
+      updatePanForSentence()
+    } else if (next && kwic) {
+      const token = kwic.tokens[kwicRow]
+      let row = next.tokens.indexOf(token)
+      if (row < 0) row = rowNear(next, kwic.sentences[kwicRow])
+      const top = animPadY + animPanY + kwicRow * lineH
+      const words = model.wordsBySentence[next.sentences[row]]
+      if (running) captureFade(words[0].tokenIndex, words[words.length - 1].tokenIndex + 1)
+      kwic = next
+      kwicRow = row
+      animPanY = top - animPadY - row * lineH
+      updatePanForSentence()
+    } else if (kwic) {
+      const left = kwic
+      const sentence = left.sentences[kwicRow]
+      const word = model.words[left.tokens[kwicRow]]
+      const top = animPadY + animPanY + kwicRow * lineH
+      const x = kwicColumn + kwicShift
+      kwic = null
+      hoveredSentence = clampIndex(localOf(sentence), sentenceCountInScope)
+      if (!laidOut()) layoutCurrentBeat(true, false)
+      updatePanForSentence()
+      const line = bookLine(word)
+      if (running) {
+        kwic = left
+        captureFade(line.from, line.to)
+        kwic = null
+      }
+      kwicShift = 0
+      const index = indexInFlow(word)
+      if (index >= 0) animPanY = top - animPadY - word.targetY * lineH
+      const hot = hotRange()
+      snapRange(hot.start, hot.end, true)
+      prevAnimStart = prevFocusStart = hot.start
+      prevAnimEnd = prevFocusEnd = hot.end
+      if (index >= 0) {
+        const words = visibleWords
+        const dx = x - word.targetX
+        for (let i = index; i >= 0 && pinned(words[i]); i--) words[i].animX = words[i].targetX + dx
+        for (let i = index + 1; i < words.length && pinned(words[i]); i++) words[i].animX = words[i].targetX + dx
+      }
+    }
+    notifyStateChange()
+    invalidate()
+  }
+
+  function drawConcordance() {
+    const c = kwic!
+    const words = model.words
+    const lineH = metrics.lineH
+    const n = c.tokens.length
+    const origin = animPadY + animPanY
+    const left = animPadX
+    const right = animPadX + metrics.maxCols
+    const first = Math.max(0, Math.floor((renderState.viewTop - origin) / lineH) - 1)
+    const last = Math.min(n - 1, Math.ceil((renderState.viewBottom - origin) / lineH))
+    if (first > last) return
+    const dimmed = focusStyle === 'none' ? 0.8 : DIM_ALPHA
+    for (let r = first; r <= last; r++) {
+      const t = c.tokens[r]
+      const sentence = c.sentences[r]
+      const amount = r === kwicRow ? focusFade.get(sentence) ?? 0 : 0
+      const y = origin + r * lineH
+      const x = left + kwicColumn + (r === kwicRow ? kwicShift : 0)
+      const end = Math.min(words.length, t + c.span)
+      let width = 0
+      for (let j = t; j < end; j++) width += advanceOf(words[j])
+      const ink = width - (words[end - 1].spaceAfter ? metrics.spaceW : 0)
+      if (r === kwicRow && !(omitting && pinned(words[t]))) {
+        ctx.fillStyle = theme.link
+        ctx.globalAlpha = 0.28 * (pinned(words[t]) ? 1 : enter)
+        ctx.fillRect(x - 2, y, ink + 4, lineH)
+      }
+      ctx.fillStyle = r === kwicRow && focusStyle === 'highlight' ? theme.highlight : theme.text
+      const context = dimmed + (1 - dimmed) * amount
+      const faint = FAINT_ALPHA + (1 - FAINT_ALPHA) * amount * 0.5
+      let cx = x
+      for (let j = t; j < end; j++) {
+        const w = words[j]
+        if (!(omitting && pinned(w)) && !w.imageUrl) {
+          ctx.globalAlpha = (0.9 + 0.1 * amount) * (pinned(w) ? 1 : enter)
+          drawWordAt(w, cx, y)
+        }
+        cx += advanceOf(w)
+      }
+      const faintNext = c.mode === 'next' ? c.shared[r] : 0
+      const faintPrev = c.mode === 'prev' ? c.shared[r] : 0
+      let k = 0
+      for (let j = end; j < words.length && words[j].sentenceIndex === sentence; j++) {
+        const w = words[j]
+        if (w.imageUrl) continue
+        if (cx + inkOf(w) > right) break
+        if (!(omitting && pinned(w))) {
+          ctx.globalAlpha = context * (k < faintNext ? faint : 1) * (pinned(w) ? 1 : enter)
+          drawWordAt(w, cx, y)
+        }
+        cx += advanceOf(w)
+        k++
+      }
+      cx = x
+      k = 0
+      for (let j = t - 1; j >= 0 && words[j].sentenceIndex === sentence; j--) {
+        const w = words[j]
+        if (w.imageUrl) continue
+        const step = advanceOf(w)
+        if (cx - step < left) break
+        cx -= step
+        if (!(omitting && pinned(w))) {
+          ctx.globalAlpha = context * (k < faintPrev ? faint : 1) * (pinned(w) ? 1 : enter)
+          drawWordAt(w, cx, y)
+        }
+        k++
+      }
+    }
+    ctx.fillStyle = theme.text
+    if (!omitting) drawBlockGutter(first, last, origin)
+    ctx.globalAlpha = 1
+    beginFrame()
+  }
+
+  function drawBlockGutter(first: number, last: number, origin: number) {
+    const c = kwic!
+    const lineH = metrics.lineH
+    const x = animPadX - 14
+    const viewTop = renderState.viewTop
+    const focusBlock = c.block[kwicRow]
+    ctx.font = `11px ${fontFamily}`
+    ctx.textAlign = 'right'
+    for (let b = c.block[first]; b <= c.block[last]; b++) {
+      const label = c.labels[b]
+      if (!label) continue
+      const top = origin + c.blockStart[b] * lineH
+      const bottom = origin + c.blockStart[b + 1] * lineH
+      const shown = (b === focusBlock ? 1 : 0.55) * enter
+      ctx.globalAlpha = 0.3 * shown
+      ctx.fillRect(x + 6, top + lineH * 0.2, 1, bottom - top - lineH * 0.4)
+      ctx.globalAlpha = 0.8 * shown
+      ctx.fillText(label, x, Math.min(Math.max(top, viewTop + 8), bottom - lineH) + (lineH - 11) / 2)
+    }
+    ctx.textAlign = 'left'
+    ctx.font = fontString
   }
 
   function goToGlobal(sentence: number | null) {
+    if (kwic) {
+      if (sentence === null) return
+      let row = kwic.sentences.indexOf(sentence)
+      if (row < 0) row = rowNear(kwic, sentence)
+      return focusRow(row)
+    }
     setSentence(sentence === null ? null : thread ? threadIndexFrom(sentence) : sentence - sentenceOffset)
   }
 
@@ -2309,6 +2617,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function sentenceAt(px: number, py: number): number | null {
+    if (kwic) return null
     const words = visibleWords
     const x = window.innerWidth / 2 + (px - window.innerWidth / 2) / animZoom - animPadX - camX
     const y = pivotY() + (py - pivotY()) / animZoom - animPadY - animPanY - camY
@@ -2456,6 +2765,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
 
   function updatePanForSentence() {
+    if (kwic) {
+      panY = pivotY() - metrics.padY - (kwicRow + 0.5) * metrics.lineH
+      return
+    }
     const globalSentence = hoveredSentenceGlobal()
     if (globalSentence == null) {
       panY = 0
@@ -2498,7 +2811,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     let active = false
 
     const words = visibleWords
-    const { start, end } = hotRange()
+    const { start, end } = kwic ? NO_SPAN : hotRange()
     for (let i = start; i < end; i++) {
       const w = words[i]
       const targetDy = sentenceYOffset(w.sentenceIndex)
@@ -2514,7 +2827,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     for (let i = Math.max(start, prevFocusEnd); i < end; i++) {
       words[i].focusDy = sentenceYOffset(words[i].sentenceIndex)
     }
-    prevFocusStart = start; prevFocusEnd = end
+    if (!kwic) {
+      prevFocusStart = start
+      prevFocusEnd = end
+    }
 
     if (reflowDip > 0) {
       active = true
@@ -2665,7 +2981,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     return null
   }
 
-  const wordAt = (x: number, y: number) => animZoom < 0.98 ? null : wordUnder(x, y) ?? stripWordAt(x, y)
+  const wordAt = (x: number, y: number) => animZoom < 0.98 || kwic ? null : wordUnder(x, y) ?? stripWordAt(x, y)
   const linkUnder = (x: number, y: number) => wordAt(x, y)?.linkUrl ?? null
   let clickedWord: Word | null = null
 
@@ -2678,6 +2994,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       return
     }
     if ((e as PointerEvent).pointerType === 'touch' && zoom === 1) return
+    if (kwic) {
+      const row = rowAt(e.offsetY)
+      if (row < 0) return
+      kwicRow = row
+      notifyStateChange()
+      onRowPick?.()
+      return
+    }
     const sentence = sentenceAt(e.offsetX, e.offsetY)
     if (sentence === null || sentence === hoveredSentence) return
     const from = hoveredSentenceGlobal()
@@ -2761,7 +3085,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     ctx.scale(animZoom, animZoom)
     ctx.translate(camX - window.innerWidth / 2, camY - pivotY())
 
-    if (mapOn()) {
+    if (kwic) {
+      drawConcordance()
+      ctx.restore()
+    } else if (mapOn()) {
       drawColumns(hoveredGlobal)
       ctx.restore()
       drawColumnLabels()
@@ -2834,6 +3161,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   /** Returns 'wrap' if at end and should go to next paragraph */
   function nextSentence(): 'ok' | 'wrap' {
+    if (kwic) {
+      if (kwicRow + 1 >= kwic.tokens.length) return 'wrap'
+      focusRow(kwicRow + 1)
+      return 'ok'
+    }
     const step = computeNextIndex(hoveredSentence, sentenceCountInScope)
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
@@ -2846,6 +3178,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   /** Returns 'wrap' if at start and should go to prev paragraph */
   function prevSentence(): 'ok' | 'wrap' {
+    if (kwic) {
+      if (kwicRow === 0) return 'wrap'
+      focusRow(kwicRow - 1)
+      return 'ok'
+    }
     const step = computePrevIndex(hoveredSentence, sentenceCountInScope)
     if (step.result === 'wrap') return 'wrap'
     hoveredSentence = step.index
@@ -2857,6 +3194,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function goToLastSentence() {
+    if (kwic) return focusRow(kwic.tokens.length - 1)
     setSentence(computeLastIndex(sentenceCountInScope))
   }
 
@@ -2929,6 +3267,9 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     setFullFocusPush: (next: boolean) => { fullFocusPush = next },
     setIsolate,
     setThread,
+    setConcordance,
+    stepBlock,
+    sorted: () => kwic !== null,
     setMarks,
     inThread: () => thread !== null,
     goToGlobal,
@@ -2960,5 +3301,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     set onJump(fn: typeof onJump) { onJump = fn },
     set onZoom(fn: typeof onZoom) { onZoom = fn },
     set onWordPick(fn: typeof onWordPick) { onWordPick = fn },
+    set onRowPick(fn: typeof onRowPick) { onRowPick = fn },
   }
 }

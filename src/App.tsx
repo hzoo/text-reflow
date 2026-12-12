@@ -53,6 +53,8 @@ import {
   stepTargets,
   threadSentences$,
   shownSentences$,
+  concordance$,
+  sortMode$,
   flashCue,
   arrival$,
 } from './state/signals'
@@ -159,8 +161,11 @@ export function App({ engine }: AppProps) {
   useSignalEffect(() => {
     const thread = thread$.value
     const hits = searchHits$.value
+    const sorted = concordance$.value
+    if (!sorted) engineRef.current.setConcordance(null)
     if (thread.of === 'search' && hits.length === 0) unfoldThread()
     else engineRef.current.setThread(shownSentences$.value, threadSentences$.value)
+    if (sorted) engineRef.current.setConcordance(sorted)
   })
 
   useSignalEffect(() => {
@@ -170,6 +175,7 @@ export function App({ engine }: AppProps) {
   useSignalEffect(() => {
     engineRef.current.onJump = rememberJump
     engineRef.current.onWordPick = searchWord
+    engineRef.current.onRowPick = () => { sortMode$.value = 'book' }
     engineRef.current.onZoom = zoomedOut => { zoomedOut$.value = zoomedOut }
     const model = document$.value
     unfoldThread()
@@ -367,6 +373,11 @@ function jumpHeading(engine: Engine, direction: -1 | 1) {
 }
 
 function stepSearch(engine: Engine, direction: -1 | 1) {
+  if (engine.sorted()) {
+    if (direction === 1) engine.nextSentence()
+    else engine.prevSentence()
+    return
+  }
   const hits = stepTargets()
   if (hits.length === 0) return
   const from = globalSentence$.peek() ?? -1
@@ -419,6 +430,7 @@ function jumpParagraph(engine: Engine, direction: -1 | 1) {
     moveScopedParagraph(engine, direction)
     return
   }
+  if (engine.stepBlock(direction)) return
   const core = threadSentences$.peek()
   if (core && engine.inThread()) {
     const from = globalSentence$.peek() ?? -1

@@ -7,9 +7,11 @@ export type SearchResult = {
   sentences: number[]
   thread: number[]
   tokens: Int32Array
+  anchors: Int32Array
+  span: number
 }
 
-export const NO_SEARCH: SearchResult = { mode: 'phrase', sentences: [], thread: [], tokens: new Int32Array(0) }
+export const NO_SEARCH: SearchResult = { mode: 'phrase', sentences: [], thread: [], tokens: new Int32Array(0), anchors: new Int32Array(0), span: 1 }
 
 type Query = { terms: string[]; mode: SearchMode | 'auto' }
 
@@ -41,6 +43,7 @@ export function search(model: DocumentModel, textOf: () => readonly string[], qu
 function phrase(model: DocumentModel, text: readonly string[], terms: string[]): SearchResult {
   const words = model.words
   const tokens: number[] = []
+  const anchors: number[] = []
   const sentences: number[] = []
   const first = terms[0]
   for (let i = 0, last = words.length - terms.length; i <= last; i++) {
@@ -48,11 +51,12 @@ function phrase(model: DocumentModel, text: readonly string[], terms: string[]):
     let k = 1
     while (k < terms.length && text[i + k].includes(terms[k])) k++
     if (k < terms.length) continue
+    anchors.push(i)
     for (let j = 0; j < terms.length; j++) if (tokens.length === 0 || tokens[tokens.length - 1] < i + j) tokens.push(i + j)
     const sentence = words[i].sentenceIndex
     if (sentences[sentences.length - 1] !== sentence) sentences.push(sentence)
   }
-  return { mode: 'phrase', sentences, thread: sentences, tokens: Int32Array.from(tokens) }
+  return { mode: 'phrase', sentences, thread: sentences, tokens: Int32Array.from(tokens), anchors: Int32Array.from(anchors), span: terms.length }
 }
 
 function near(model: DocumentModel, text: readonly string[], terms: string[]): SearchResult {
@@ -64,6 +68,7 @@ function near(model: DocumentModel, text: readonly string[], terms: string[]): S
   }
   const sentences: number[] = []
   const inThread = new Uint8Array(sentenceCount)
+  const qualifies = new Uint8Array(sentenceCount)
   let countedEnd = -1
   for (let s = 0; s < sentenceCount; s++) {
     if (!holds[0][s]) continue
@@ -78,6 +83,7 @@ function near(model: DocumentModel, text: readonly string[], terms: string[]): S
       if (at > to) to = at
     }
     if (k < terms.length) continue
+    qualifies[s] = 1
     for (let t = from; t <= to; t++) inThread[t] = 1
     if (from > countedEnd) {
       sentences.push(s)
@@ -86,13 +92,15 @@ function near(model: DocumentModel, text: readonly string[], terms: string[]): S
   }
   const thread: number[] = []
   const tokens: number[] = []
+  const anchors: number[] = []
   for (let s = 0; s < sentenceCount; s++) {
     if (!inThread[s]) continue
     thread.push(s)
     for (const w of model.wordsBySentence[s] ?? []) {
       const i = w.tokenIndex
+      if (qualifies[s] && text[i].includes(terms[0])) anchors.push(i)
       for (let k = 0; k < terms.length; k++) if (holds[k][s] && text[i].includes(terms[k])) { tokens.push(i); break }
     }
   }
-  return { mode: 'near', sentences, thread, tokens: Int32Array.from(tokens) }
+  return { mode: 'near', sentences, thread, tokens: Int32Array.from(tokens), anchors: Int32Array.from(anchors), span: 1 }
 }

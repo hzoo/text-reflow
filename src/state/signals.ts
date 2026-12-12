@@ -3,6 +3,7 @@ import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, ext
 import { suggestSteps, type Suggestions } from '../syntaxExploder/suggest'
 import { NO_SEARCH, type SearchResult } from '../syntaxExploder/search'
 import { RADIUS_ALL, clampRadius, widen } from '../syntaxExploder/gather'
+import { concordance, type SortMode } from '../syntaxExploder/concordance'
 import { sentenceLink, type SentenceAnchor } from './sentenceLink'
 import { type BeatId, type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
@@ -248,12 +249,17 @@ export function toggleMark() {
   savedMarks$.value = { ...savedMarks$.peek(), [id]: withMarkToggled(marks$.peek(), sentence) }
 }
 
+export const sortMode$ = signal<SortMode>('book')
+
 export function unfoldThread() {
-  thread$.value = NO_THREAD
+  batch(() => {
+    thread$.value = NO_THREAD
+    sortMode$.value = 'book'
+  })
 }
 
 export function toggleThread() {
-  if (thread$.peek().of !== 'none') thread$.value = NO_THREAD
+  if (thread$.peek().of !== 'none') unfoldThread()
   else if (searchHits$.peek().length > 0) thread$.value = SEARCH_THREAD
   else if (marks$.peek().length > 0) thread$.value = { of: 'marks', sentences: marks$.peek() }
 }
@@ -275,6 +281,19 @@ effect(() => {
 export function stepRadius(direction: -1 | 1) {
   gatherRadius$.value = clampRadius(gatherRadius$.peek() + direction)
 }
+
+const NEXT_SORT: Record<SortMode, SortMode> = { book: 'next', next: 'prev', prev: 'book' }
+export function cycleSort() {
+  if (thread$.peek().of !== 'search' || searchResult$.peek().anchors.length === 0) return
+  sortMode$.value = NEXT_SORT[sortMode$.peek()]
+}
+
+export const concordance$ = computed(() => {
+  const mode = sortMode$.value
+  if (mode === 'book' || thread$.value.of !== 'search') return null
+  const { anchors, span } = searchResult$.value
+  return anchors.length > 0 ? concordance(document$.value, anchors, span, mode) : null
+})
 
 export const shownSentences$ = computed<readonly number[] | null>(() => {
   const core = threadSentences$.value

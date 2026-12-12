@@ -413,6 +413,9 @@ const KEY_GROUPS: { title: string; rows: [string, string][] }[] = [
       ['G', 'Gather the matches, or your marks; Esc to unfold'],
       ['[  ]', 'When gathered, fewer or more sentences around each match'],
       ['→  ←', 'When gathered, next or previous match'],
+      ['S', 'When gathered, line the matches up sorted by the word after, then before, then back to book order'],
+      ['[  ]  ←  →', 'When sorted, next or previous group of the same word'],
+      ['Enter  Click', 'When sorted, read that match in book order'],
     ],
   },
   {
