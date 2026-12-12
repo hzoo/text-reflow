@@ -20,8 +20,9 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   screenText: { text: string; x: number; y: number; alpha: number }[]
   openedUrls: string[]
   scales: number[]
-  bars: { x: number; y: number; width: number; height: number }[]
+  bars: { x: number; y: number; width: number; height: number; alpha: number }[]
   screenBars: { x: number; y: number; width: number; height: number; alpha: number }[]
+  shots: number[]
 }) => void) {
   const images: TestImage[] = []
   const drawnImages: { width: number; height: number }[] = []
@@ -29,7 +30,8 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   const screenText: { text: string; x: number; y: number; alpha: number }[] = []
   const openedUrls: string[] = []
   const scales: number[] = []
-  const bars: { x: number; y: number; width: number; height: number }[] = []
+  const bars: { x: number; y: number; width: number; height: number; alpha: number }[] = []
+  const shots: number[] = []
   const screenBars: { x: number; y: number; width: number; height: number; alpha: number }[] = []
   const paintErrors: string[] = []
   let paintCalls = 0
@@ -60,7 +62,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       const narrowCharacters = text.split('i').length - 1
       return { width: (text.length - narrowCharacters / 2) * fontSize / 2 }
     },
-    clearRect() {}, strokeRect() {},
+    clearRect() {}, strokeRect() {}, beginPath() {}, rect() {}, clip() {},
     setTransform() { matrix = { k: 1, x: 0, y: 0 } },
     save() { saved.push({ ...matrix }) },
     restore() { matrix = saved.pop() ?? matrix },
@@ -72,7 +74,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
     },
     bar(x: number, y: number, width: number, height: number) {
       finite('fillRect', x, y, width, height)
-      bars.push({ x, y, width, height })
+      bars.push({ x, y, width, height, alpha: this.globalAlpha })
       screenBars.push({ x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: width * matrix.k, height: height * matrix.k, alpha: this.globalAlpha })
     },
     fill(path: TestPath) {
@@ -84,13 +86,15 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       drawnText.push({ text, x, y, alpha: this.globalAlpha })
       screenText.push({ text, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, alpha: this.globalAlpha })
     },
-    drawImage(_image: unknown, x: number, y: number, width: number, height: number) {
-      finite('drawImage', x, y, width, height)
-      drawnImages.push({ width, height })
+    drawImage(image: unknown, ...place: number[]) {
+      finite('drawImage', ...place)
+      if (image instanceof TestShot) shots.push(this.globalAlpha)
+      else drawnImages.push({ width: place[2], height: place[3] })
     },
   }
   const canvas = {
     style: {},
+    ownerDocument: { createElement: () => new TestShot() },
     getContext: () => context,
     addEventListener: testWindow.addEventListener,
     removeEventListener: testWindow.removeEventListener,
@@ -142,6 +146,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       scales,
       bars,
       screenBars,
+      shots,
     })
   } finally {
     engine?.destroy()
@@ -157,6 +162,12 @@ class TestPath {
   constructor() { TestPath.made++ }
   rects: [number, number, number, number][] = []
   rect(x: number, y: number, width: number, height: number) { this.rects.push([x, y, width, height]) }
+}
+
+class TestShot {
+  width = 0
+  height = 0
+  getContext() { return { clearRect() {}, drawImage() {} } }
 }
 
 class TestImage {
@@ -582,6 +593,137 @@ test('the focused sentence does not move sideways or up and down while the text 
     expect(Math.abs(centres[0][1] - centres[1][1])).toBeLessThan(1)
     expect(Math.abs(centres[0][1] - 300)).toBeLessThan(30)
     expect(Math.abs((centres[0][0] - 512) / 0.36 - (centres[1][0] - 512) / 0.3)).toBeLessThan(1)
+  })
+})
+
+test('between re-tilings a zoom scales the whole sheet of columns about one point, so no text moves against other text', () => {
+  withCanvas(numbered, ({ engine, flushFrame, focusSentence, resize, screenText, scales }) => {
+    resize(2400, 600)
+    focusSentence(150)
+    for (let i = 0; i < 200; i++) flushFrame()
+    const [, next] = engine.inspect().rungs
+    const sheets: Map<number, { x: number; y: number }>[] = []
+    for (const zoom of [0.97, 0.8, 0.66, next * 0.96]) {
+      engine.setZoom(zoom)
+      for (let i = 0; i < 300; i++) flushFrame()
+      expect(engine.inspect().rung).toBe(0)
+      screenText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      const k = scales.at(-1)!
+      expect(k).toBeCloseTo(zoom, 9)
+      sheets.push(new Map(settledNumbers(screenText).map(entry => [entry.line, { x: (entry.x - 1200) / k, y: (entry.y - 300) / k }])))
+    }
+    for (const sheet of sheets.slice(1)) {
+      let shared = 0
+      let sides = 0
+      for (const [line, at] of sheet) {
+        const first = sheets[0].get(line)
+        if (!first) continue
+        shared++
+        if (Math.abs(at.x) > 500) sides++
+        expect(at.x).toBeCloseTo(first.x, 6)
+        expect(at.y).toBeCloseTo(first.y, 6)
+      }
+      expect(shared).toBeGreaterThan(30)
+      expect(sides).toBeGreaterThan(10)
+    }
+  })
+})
+
+test('crossing a re-tiling threshold keeps the sentence being read drawn in the same place at the same size before, during and after the cross-fade', () => {
+  const focusAcross = (setup: (engine: ReturnType<typeof createEngine>) => number, text: boolean) => {
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, drawnText, bars, shots }) => {
+      resize(1440, 900)
+      focusSentence(400)
+      for (let i = 0; i < 200; i++) flushFrame()
+      const threshold = setup(engine)
+      engine.setFocusStyle('gray')
+      engine.setZoom(threshold * 1.01)
+      for (let i = 0; i < 300; i++) flushFrame()
+      const before = engine.inspect().rung
+      const focus = () => text
+        ? drawnText.filter(entry => entry.alpha === 1).map(entry => `${entry.text}@${entry.x},${entry.y}`)
+        : bars.filter(bar => bar.alpha === 1 && bar.width > 20).map(bar => `${bar.x},${bar.width},${bar.y + bar.height / 2}`)
+      const frame = () => {
+        drawnText.length = 0
+        bars.length = 0
+        shots.length = 0
+        engine.setFocusStyle('gray')
+        flushFrame()
+        return { focus: focus(), shot: shots.length > 0 }
+      }
+      const resting = frame().focus
+      expect(resting.length).toBeGreaterThan(3)
+      engine.setZoom(threshold * 0.99)
+      let fading = 0
+      for (let i = 0; i < 120; i++) {
+        const seen = frame()
+        if (seen.shot) fading++
+        expect(seen.focus).toEqual(resting)
+      }
+      expect(fading).toBeGreaterThan(3)
+      expect(engine.inspect().rung).toBe(before + 1)
+    })
+  }
+  focusAcross(engine => engine.inspect().rungs[1] * 0.94, true)
+  focusAcross(engine => { const { rungs } = engine.inspect(); return rungs[rungs.length - 1] * 0.94 }, false)
+})
+
+test('a cross-fade never shows the outgoing and incoming arrangements both at full strength', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, screenText, screenBars, shots, scales }) => {
+    resize(1440, 900)
+    focusSentence(400)
+    for (let i = 0; i < 200; i++) flushFrame()
+    let fades = 0
+    for (const target of [0, 1]) {
+      engine.setZoom(target)
+      for (let i = 0; i < 300; i++) {
+        screenText.length = 0
+        screenBars.length = 0
+        shots.length = 0
+        flushFrame()
+        if (shots.length === 0) continue
+        fades++
+        expect(shots).toHaveLength(1)
+        const outgoing = shots[0]
+        expect(outgoing).toBeGreaterThan(0)
+        expect(outgoing).toBeLessThan(1)
+        const k = scales.at(-1)!
+        const left = 720 + (360 - 720) * k - 20
+        const right = 720 + (1080 - 720) * k + 4
+        for (const mark of [...screenText, ...screenBars]) {
+          if (mark.y < 64 || (mark.x >= left && mark.x <= right)) continue
+          expect(mark.alpha).toBeLessThanOrEqual(1 - outgoing + 1e-9)
+        }
+      }
+    }
+    expect(fades).toBeGreaterThan(10)
+  })
+})
+
+test('a zoom wavering a little either side of a re-tiling threshold re-tiles at most once', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize }) => {
+    resize(1440, 900)
+    focusSentence(400)
+    for (let i = 0; i < 200; i++) flushFrame()
+    const { rungs } = engine.inspect()
+    for (const threshold of [rungs[1] * 0.94, rungs[2] * 0.94, rungs[rungs.length - 1] * 0.94, rungs[1]]) {
+      engine.setZoom(threshold * 1.03)
+      for (let i = 0; i < 300; i++) flushFrame()
+      let changes = 0
+      let last = engine.inspect().rung
+      for (let cycle = 0; cycle < 30; cycle++) {
+        engine.setZoom(threshold * (cycle % 2 ? 1.02 : 0.98))
+        for (let i = 0; i < 12; i++) {
+          flushFrame()
+          const now = engine.inspect().rung
+          if (now !== last) changes++
+          last = now
+        }
+      }
+      expect(changes).toBeLessThanOrEqual(1)
+    }
   })
 })
 
