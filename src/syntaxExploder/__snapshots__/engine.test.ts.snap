@@ -8,4 +8,4 @@ exports[`the settled map paints the same bars, labels, ticks, marks and preview 
 ]
 `;
 
-exports[`in a window too narrow for a second column, reading, stepping, swiping, clicking and a slight zoom paint exactly what they always did 1`] = `"1kq1xhv4zgivh"`;
+exports[`in a window with room only for slivers of side columns, reading, stepping, swiping, clicking and a slight zoom paint exactly what they did when slivers arrived 1`] = `"4yq6b7ro8q8k"`;

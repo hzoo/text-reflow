@@ -25,6 +25,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   bars: { x: number; y: number; width: number; height: number; alpha: number }[]
   screenBars: { x: number; y: number; width: number; height: number; alpha: number }[]
   shots: number[]
+  inked: Ink[]
 }) => void) {
   const images: TestImage[] = []
   const drawnImages: { width: number; height: number }[] = []
@@ -34,6 +35,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   const scales: number[] = []
   const bars: { x: number; y: number; width: number; height: number; alpha: number }[] = []
   const shots: number[] = []
+  const inked: Ink[] = []
   const screenBars: { x: number; y: number; width: number; height: number; alpha: number }[] = []
   const paintErrors: string[] = []
   let paintCalls = 0
@@ -58,6 +60,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
   }
   const context = {
     font: '',
+    fillStyle: '',
     globalAlpha: 1,
     measureText(text: string) {
       const fontSize = Number(this.font.match(/(\d+)px/)?.[1] ?? 18)
@@ -78,6 +81,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       finite('fillRect', x, y, width, height)
       bars.push({ x, y, width, height, alpha: this.globalAlpha })
       screenBars.push({ x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: width * matrix.k, height: height * matrix.k, alpha: this.globalAlpha })
+      inked.push({ text: null, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: width * matrix.k, height: height * matrix.k, alpha: this.globalAlpha, style: this.fillStyle, k: matrix.k })
     },
     fill(path: TestPath) {
       paintCalls++
@@ -87,6 +91,8 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       finite('fillText', x, y)
       drawnText.push({ text, x, y, alpha: this.globalAlpha })
       screenText.push({ text, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, alpha: this.globalAlpha })
+      const size = Number(this.font.match(/(\d+)px/)?.[1] ?? 18)
+      inked.push({ text, x: matrix.x + x * matrix.k, y: matrix.y + y * matrix.k, width: this.measureText(text).width * matrix.k, height: size * matrix.k, alpha: this.globalAlpha, style: this.fillStyle, k: matrix.k })
     },
     drawImage(image: unknown, ...place: number[]) {
       finite('drawImage', ...place)
@@ -155,6 +161,7 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
       bars,
       screenBars,
       shots,
+      inked,
     })
   } finally {
     engine?.destroy()
@@ -164,6 +171,8 @@ function withCanvas(source: string | DocumentModel, run: (fixture: {
     }
   }
 }
+
+type Ink = { text: string | null; x: number; y: number; width: number; height: number; alpha: number; style: string; k: number }
 
 class TestPath {
   static made = 0
@@ -604,143 +613,179 @@ test('the focused sentence does not move sideways or up and down while the text 
   })
 })
 
-test('between re-tilings a zoom scales the whole sheet of columns about one point, so no text moves against other text', () => {
-  withCanvas(numbered, ({ engine, flushFrame, focusSentence, resize, screenText, scales }) => {
-    resize(2400, 600)
-    focusSentence(150)
-    for (let i = 0; i < 200; i++) flushFrame()
-    const [, next] = engine.inspect().rungs
-    const sheets: Map<number, { x: number; y: number }>[] = []
-    for (const zoom of [0.97, 0.9, (0.9 + next) / 2, next * 0.96]) {
-      engine.setZoom(zoom)
-      for (let i = 0; i < 300; i++) flushFrame()
-      expect(engine.inspect().rung).toBe(0)
-      screenText.length = 0
-      engine.setFocusStyle('gray')
-      flushFrame()
-      const k = scales.at(-1)!
-      expect(k).toBeCloseTo(zoom, 9)
-      sheets.push(new Map(settledNumbers(screenText).map(entry => [entry.line, { x: (entry.x - 1200) / k, y: (entry.y - 300) / k }])))
-    }
-    for (const sheet of sheets.slice(1)) {
-      let shared = 0
-      let sides = 0
-      for (const [line, at] of sheet) {
-        const first = sheets[0].get(line)
-        if (!first) continue
-        shared++
-        if (Math.abs(at.x) > 500) sides++
-        expect(at.x).toBeCloseTo(first.x, 6)
-        expect(at.y).toBeCloseTo(first.y, 6)
-      }
-      expect(shared).toBeGreaterThan(30)
-      expect(sides).toBeGreaterThan(10)
-    }
-  })
-})
-
-test('crossing a re-tiling threshold keeps the sentence being read drawn in the same place at the same size before, during and after the cross-fade', () => {
-  const focusAcross = (setup: (engine: ReturnType<typeof createEngine>) => number, text: boolean) => {
-    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, drawnText, bars, shots }) => {
-      resize(1440, 900)
-      focusSentence(400)
+test('from reading size until words turn to bars, zoom scales one fixed sheet of strips about the middle: nothing on the sheet moves or changes and no two readable words overlap', () => {
+  const cases = [[numbered, 2400, 600, 150], [chapters(30, 12), 2400, 900, 400], [chapters(30, 12), 2400, 900, 12], [chapters(30, 12), 1440, 900, 400]] as const
+  for (const [source, width, height, sentence] of cases) {
+    withCanvas(source, ({ engine, flushFrame, focusSentence, resize, inked, shots }) => {
+      resize(width, height)
+      focusSentence(sentence)
       for (let i = 0; i < 200; i++) flushFrame()
-      const threshold = setup(engine)
-      engine.setFocusStyle('gray')
-      engine.setZoom(threshold * 1.01)
-      for (let i = 0; i < 300; i++) flushFrame()
-      const before = engine.inspect().rung
-      const focus = () => text
-        ? drawnText.filter(entry => entry.alpha === 1).map(entry => `${entry.text}@${entry.x},${entry.y}`)
-        : bars.filter(bar => bar.alpha === 1 && bar.width > 20).map(bar => `${bar.x},${bar.width},${bar.y + bar.height / 2}`)
+      const { barsZoom } = engine.inspect()
+      const sheet = new Map<string, string>()
+      const lines = new Map<number, string>()
+      let sides = 0
+      let frames = 0
       const frame = () => {
-        drawnText.length = 0
-        bars.length = 0
-        shots.length = 0
+        inked.length = 0
         engine.setFocusStyle('gray')
         flushFrame()
-        return { focus: focus(), shot: shots.length > 0 }
+        expect(engine.inspect().mapMix).toBe(0)
+        const words = inked.filter(ink => ink.text !== null && ink.alpha > 0.02 && !(ink.k === 1 && ink.height === 15))
+        frames++
+        for (const ink of words) {
+          const at = `${Math.round((ink.x - width / 2) / ink.k * 20)},${Math.round((ink.y - height / 2) / ink.k * 20)}`
+          const known = sheet.get(at)
+          if (known === undefined) sheet.set(at, ink.text!)
+          else expect(ink.text).toBe(known)
+          const line = ink.text!.match(/^Line (\d+) /)
+          if (line) {
+            const was = lines.get(Number(line[1]))
+            if (was === undefined) lines.set(Number(line[1]), at)
+            else expect(at).toBe(was)
+            if (Math.abs(ink.x - width / 2) / ink.k > 500) sides++
+          }
+        }
+        words.sort((a, b) => a.y - b.y)
+        for (let i = 0; i < words.length; i++) {
+          const a = words[i]
+          for (let j = i + 1; j < words.length && words[j].y < a.y + a.height - 0.5; j++) {
+            const b = words[j]
+            expect(a.x < b.x + b.width - 0.5 && b.x < a.x + a.width - 0.5).toBe(false)
+          }
+        }
       }
-      const resting = frame().focus
-      expect(resting.length).toBeGreaterThan(3)
-      engine.setZoom(threshold * 0.99)
-      let fading = 0
-      for (let i = 0; i < 120; i++) {
-        const seen = frame()
-        if (seen.shot) fading++
-        expect(seen.focus).toEqual(resting)
+      frame()
+      for (let z = 0.97; z > barsZoom; z *= 0.97) {
+        engine.setZoom(z)
+        frame()
       }
-      expect(fading).toBeGreaterThan(3)
-      expect(engine.inspect().rung).toBe(before + 1)
+      for (let i = 0; i < 100; i++) frame()
+      for (let z = engine.getZoom() * 1.05; z < 1.05; z *= 1.05) {
+        engine.setZoom(z)
+        frame()
+      }
+      for (let i = 0; i < 100; i++) frame()
+      expect(frames).toBeGreaterThan(200)
+      expect(sheet.size).toBeGreaterThan(200)
+      expect(shots).toEqual([])
+      if (source === numbered) expect(sides).toBeGreaterThan(100)
     })
   }
-  focusAcross(engine => engine.inspect().rungs[1] * 0.94, true)
-  focusAcross(engine => { const { rungs } = engine.inspect(); return rungs[rungs.length - 1] * 0.94 }, false)
 })
 
-test('a cross-fade dissolves the outgoing arrangement into the incoming one, their strengths always summing to one', () => {
-  const dissolve = (threshold: (rungs: Float64Array) => number) => {
-    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, screenText, screenBars, shots, scales }) => {
-      resize(2400, 900)
+test('the sentence being read never travels: it shrinks in place to a bar that fades where it is while its mark fades in where the already centred map puts it, and zooming back reverses it', () => {
+  for (const [width, height, sentence] of [[2400, 1200, 12], [1440, 900, 400], [2400, 1200, 1500]]) {
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, inked }) => {
+      resize(width, height)
+      focusSentence(sentence)
+      for (let i = 0; i < 200; i++) flushFrame()
+      const focusMarks = () => {
+        inked.length = 0
+        engine.setFocusStyle('highlight')
+        flushFrame()
+        return inked.filter(ink => ink.style === '#4f46e5').map(ink => ({
+          at: `${ink.text ?? ''}@${Math.round((ink.x - width / 2) / ink.k * 20)},${Math.round((ink.y + (ink.text ? 0 : ink.height / 2) - height / 2) / ink.k * 20)}`,
+          alpha: ink.alpha,
+        }))
+      }
+      const settle = (zoom: number) => {
+        engine.setZoom(zoom)
+        for (let i = 0; i < 200; i++) flushFrame()
+        return new Set(focusMarks().map(mark => mark.at))
+      }
+      const { barsZoom, minZoom } = engine.inspect()
+      const words = settle(1)
+      const bars = settle(barsZoom * 0.999)
+      const map = settle(minZoom)
+      expect(engine.inspect().mapMix).toBe(1)
+      expect(words.size).toBeGreaterThan(3)
+      expect(bars.size).toBeGreaterThan(0)
+      expect(map.size).toBeGreaterThan(0)
+      settle(1)
+      let dissolving = 0
+      const frame = () => {
+        const marks = focusMarks()
+        const mix = engine.inspect().mapMix
+        let sheet = 0
+        let onMap = 0
+        for (const mark of marks) {
+          if (map.has(mark.at) && mix > 0) {
+            expect(mark.alpha).toBeLessThanOrEqual(mix + 1e-9)
+            onMap = Math.max(onMap, mark.alpha)
+          } else {
+            expect(words.has(mark.at) || bars.has(mark.at)).toBe(true)
+            expect(mark.alpha).toBeLessThanOrEqual(1 - mix + 1e-9)
+            sheet = Math.max(sheet, mark.alpha)
+          }
+        }
+        if (mix > 0 && mix < 1 && sheet > 0 && onMap > 0) {
+          dissolving++
+          expect(sheet + onMap).toBeCloseTo(1, 9)
+        }
+      }
+      for (let z = 0.97; z > minZoom; z *= 0.97) {
+        engine.setZoom(z)
+        frame()
+      }
+      for (let i = 0; i < 100; i++) frame()
+      for (let z = minZoom * 1.03; z < 1.03; z *= 1.03) {
+        engine.setZoom(z)
+        frame()
+      }
+      for (let i = 0; i < 100; i++) frame()
+      engine.toggleOverview()
+      for (let i = 0; i < 150; i++) frame()
+      engine.toggleOverview()
+      for (let i = 0; i < 150; i++) frame()
+      expect(dissolving).toBeGreaterThan(10)
+    })
+  }
+})
+
+test('what the zoom into the map paints depends only on the zoom on screen: a fast zoom, a slow one and the way back paint the same frame at the same zoom, and nothing is pasted from an earlier frame', () => {
+  const paint = (screenText: { text: string; x: number; y: number; alpha: number }[], screenBars: { x: number; y: number; width: number; height: number; alpha: number }[]) =>
+    JSON.stringify([screenText.map(e => [e.text, e.x.toFixed(6), e.y.toFixed(6), e.alpha.toFixed(9)]), screenBars.map(b => [b.x.toFixed(6), b.y.toFixed(6), b.width.toFixed(6), b.height.toFixed(6), b.alpha.toFixed(9)])])
+  const fast: { k: number; mix: number; painted: string }[] = []
+  for (const [width, height] of [[1024, 600], [1440, 900], [2400, 1200]]) {
+    fast.length = 0
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, screenText, screenBars, scales, shots }) => {
+      resize(width, height)
       focusSentence(400)
       for (let i = 0; i < 200; i++) flushFrame()
-      const at = threshold(engine.inspect().rungs)
-      engine.setZoom(at * 1.01)
-      for (let i = 0; i < 300; i++) flushFrame()
-      const around = () => {
+      engine.setFocusStyle('gray')
+      engine.setZoom(0)
+      for (let i = 0; i < 120; i++) {
         screenText.length = 0
         screenBars.length = 0
-        shots.length = 0
+        const drawn = scales.length
+        flushFrame()
+        if (scales.length > drawn) fast.push({ k: scales.at(-1)!, mix: engine.inspect().mapMix, painted: paint(screenText, screenBars) })
+      }
+      expect(fast.length).toBeGreaterThan(40)
+      expect(shots).toEqual([])
+    })
+    expect(fast.filter(f => f.mix > 0 && f.mix < 1).length).toBeGreaterThan(4)
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, screenText, screenBars, shots }) => {
+      resize(width, height)
+      focusSentence(400)
+      for (let i = 0; i < 200; i++) flushFrame()
+      engine.setFocusStyle('gray')
+      const samples = fast.filter((f, i) => i % 4 === 1 || (f.mix > 0 && f.mix < 1))
+      samples.forEach((sample, i) => {
+        engine.setZoom(i % 2 ? 1 : 0)
+        for (let j = 0; j < 100; j++) flushFrame()
+        engine.setZoom(sample.k)
+        for (let j = 0; j < 100; j++) flushFrame()
+        screenText.length = 0
+        screenBars.length = 0
         engine.setFocusStyle('gray')
         flushFrame()
-        return [...screenText, ...screenBars].filter(mark => mark.y >= 64).map(mark => mark.alpha)
-      }
-      engine.setZoom(at * 0.99)
-      const fading: { outgoing: number; alphas: number[] }[] = []
-      for (let i = 0; i < 120; i++) {
-        const alphas = around()
-        if (shots.length) fading.push({ outgoing: shots[0], alphas })
-      }
-      const resting = [...new Set(around().map(alpha => Math.round(alpha * 1e6)))]
-      expect(resting.length).toBeGreaterThan(0)
-      expect(fading.length).toBeGreaterThan(10)
-      let last = 1
-      for (const { outgoing, alphas } of fading) {
-        expect(outgoing).toBeGreaterThan(0)
-        expect(outgoing).toBeLessThan(last)
-        last = outgoing
-        const scaled = alphas.map(alpha => Math.round(alpha / (1 - outgoing) * 1e6))
-        const dissolving = scaled.filter(alpha => resting.includes(alpha))
-        const anchored = alphas.filter(alpha => resting.includes(Math.round(alpha * 1e6)))
-        expect(dissolving.length + anchored.length).toBe(alphas.length)
-        if (outgoing > 0.2 && outgoing < 0.8) expect(dissolving.length).toBeGreaterThan(10)
-      }
-      expect(fading.some(({ outgoing }) => outgoing > 0.3 && outgoing < 0.7)).toBe(true)
+        expect(engine.inspect().mapMix).toBe(sample.mix)
+        expect(paint(screenText, screenBars)).toBe(sample.painted)
+      })
+      expect(shots).toEqual([])
     })
   }
-  dissolve(rungs => rungs[1] * 0.94)
-  dissolve(rungs => rungs[rungs.length - 1] * 0.94)
-})
-
-test('a fast zoom across several re-tiling thresholds always shows the arrangement for the zoom on screen, never queueing behind a dissolve', () => {
-  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, scales }) => {
-    resize(1440, 900)
-    focusSentence(400)
-    for (let i = 0; i < 200; i++) flushFrame()
-    const { rungs } = engine.inspect()
-    expect(rungs.length).toBeGreaterThan(4)
-    const passed = new Set<number>()
-    engine.setZoom(0)
-    for (let i = 0; i < 300; i++) {
-      flushFrame()
-      const k = scales.at(-1)!
-      const expected = rungs.filter((rung, r) => r > 0 && k < rung * 0.94).length
-      expect(engine.inspect().rung).toBe(expected)
-      passed.add(expected)
-    }
-    expect(passed.has(rungs.length - 1)).toBe(true)
-    expect(passed.size).toBeGreaterThanOrEqual(rungs.length - 1)
-  })
 })
 
 test('a trackpad sweep into the map and back moves the sentence being read and the chapter labels only as far as each zoom step explains, and not at all while the zoom rests', () => {
@@ -749,22 +794,22 @@ test('a trackpad sweep into the map and back moves the sentence being read and t
       resize(width, height)
       focusSentence(sentence)
       for (let i = 0; i < 200; i++) flushFrame()
-      let retiles = 0
-      let previous: { k: number; rung: number; anchor: { x: number; y: number } | null; marks: Map<string, { x: number; y: number }> } | null = null
+      let dissolving = 0
+      let previous: { k: number; anchor: { x: number; y: number } | null; marks: Map<string, { x: number; y: number }> } | null = null
       const frame = () => {
         screenText.length = 0
         screenBars.length = 0
         engine.setFocusStyle('gray')
         flushFrame()
         const k = scales.at(-1)!
-        const rung = engine.inspect().rung
+        const mix = engine.inspect().mapMix
+        if (mix > 0 && mix < 1) dissolving++
         const focus = screenBars.filter(bar => bar.alpha === 1 && bar.width > 4)
         const anchor = focus.length ? { x: Math.min(...focus.map(bar => bar.x)), y: Math.min(...focus.map(bar => bar.y)) } : null
         const marks = new Map(screenText.filter(entry => entry.alpha > 0.5 && entry.y < 200).map(entry => [entry.text, { x: entry.x, y: entry.y }]))
         if (previous) {
           const step = Math.abs(Math.log(k / previous.k))
           const allowed = (width + height) * 3 * step + 0.5
-          if (rung !== previous.rung) retiles++
           const pairs: [{ x: number; y: number }, { x: number; y: number }][] = []
           if (anchor && previous.anchor) pairs.push([previous.anchor, anchor])
           for (const [text, at] of marks) {
@@ -775,9 +820,10 @@ test('a trackpad sweep into the map and back moves the sentence being read and t
             expect(Math.hypot(at.x - was.x, at.y - was.y)).toBeLessThanOrEqual(allowed)
           }
         }
-        previous = { k, rung, anchor, marks }
+        previous = { k, anchor, marks }
       }
-      const floor = engine.inspect().rungs.at(-1)! / 4
+      const { minZoom, barsZoom } = engine.inspect()
+      const floor = minZoom / 4
       const walk = (to: number, ratio: number) => {
         let z = engine.getZoom()
         while ((ratio < 1 ? z > to : z < to)) {
@@ -790,7 +836,7 @@ test('a trackpad sweep into the map and back moves the sentence being read and t
           break
         }
       }
-      walk(engine.inspect().rungs.at(-1)! * 1.3, 0.985)
+      walk(Math.sqrt(minZoom * barsZoom) * 1.1, 0.985)
       for (let r = 0; r < 4; r++) {
         walk(engine.getZoom() * 0.8, 0.99)
         walk(engine.getZoom() * 1.12, 1.01)
@@ -801,34 +847,10 @@ test('a trackpad sweep into the map and back moves the sentence being read and t
       for (let i = 0; i < 60; i++) frame()
       walk(1, 1.015)
       for (let i = 0; i < 120; i++) frame()
-      expect(retiles).toBeGreaterThan(8)
+      expect(engine.inspect().mapMix).toBe(0)
+      expect(dissolving).toBeGreaterThan(8)
     })
   }
-})
-
-test('a zoom wavering a little either side of a re-tiling threshold re-tiles at most once', () => {
-  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize }) => {
-    resize(1440, 900)
-    focusSentence(400)
-    for (let i = 0; i < 200; i++) flushFrame()
-    const { rungs } = engine.inspect()
-    for (const threshold of [rungs[1] * 0.94, rungs[2] * 0.94, rungs[rungs.length - 1] * 0.94, rungs[1]]) {
-      engine.setZoom(threshold * 1.03)
-      for (let i = 0; i < 300; i++) flushFrame()
-      let changes = 0
-      let last = engine.inspect().rung
-      for (let cycle = 0; cycle < 30; cycle++) {
-        engine.setZoom(threshold * (cycle % 2 ? 1.02 : 0.98))
-        for (let i = 0; i < 12; i++) {
-          flushFrame()
-          const now = engine.inspect().rung
-          if (now !== last) changes++
-          last = now
-        }
-      }
-      expect(changes).toBeLessThanOrEqual(1)
-    }
-  })
 })
 
 test('the settled map paints the same bars, labels, ticks, marks and preview it always did', () => {
@@ -1379,7 +1401,7 @@ test('on the map of a long text, marks far from the sentence being read are draw
   })
 })
 
-test('in a window too narrow for a second column, reading, stepping, swiping, clicking and a slight zoom paint exactly what they always did', () => {
+test('in a window with room only for slivers of side columns, reading, stepping, swiping, clicking and a slight zoom paint exactly what they did when slivers arrived', () => {
   withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, click, drawnText, screenBars }) => {
     const frames: string[] = []
     const record = () => {
@@ -1466,26 +1488,288 @@ test('in a wide window the text above the screen continues dimmer in a column on
   })
 })
 
-test('a side column is painted only once all of it fits on screen, at every zoom', () => {
+test('side columns show from their first pixel on screen, cropped by the window edge, at the same dimness at rest and at every zoom, and only wholly hidden ones are skipped', () => {
   withCanvas(numbered, ({ engine, flushFrame, focusSentence, resize, screenText }) => {
     const pitch = 720 + 720 * 0.12
-    for (const [width, zoom] of [[1800, 1], [2400, 1], [2400, 0.8], [2400, 0.55], [2400, 0.4]]) {
+    const alphas = new Set<number>()
+    let cropped = 0
+    const look = (width: number, k: number, drawn: Set<number>) => {
+      screenText.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      const middle = Math.floor((width - 720) / 2)
+      for (const entry of settledNumbers(screenText)) {
+        const x = width / 2 + (entry.x - width / 2) / k
+        const y = 300 + (entry.y - 300) / k
+        const column = Math.round((x - middle) / pitch)
+        if (column === 0 || y < -25 || y > 625) continue
+        drawn.add(column)
+        alphas.add(Math.round(entry.alpha * 1e9))
+        const left = width / 2 + (middle + column * pitch - width / 2) * k
+        if (left < 0 || left + 720 * k > width) cropped++
+      }
+      return middle
+    }
+    for (const [width, zoom] of [[1024, 1], [1300, 1], [1800, 1], [2400, 1], [1024, 0.9], [1300, 0.85], [2400, 0.8]]) {
       resize(width, 600)
       focusSentence(150)
+      engine.setZoom(zoom)
+      for (let i = 0; i < 300; i++) flushFrame()
+      const drawn = new Set<number>()
+      const middle = look(width, zoom, drawn)
+      for (let column = -4; column <= 4; column++) {
+        if (column === 0) continue
+        const left = width / 2 + (middle + column * pitch - width / 2) * zoom
+        expect(drawn.has(column)).toBe(left < width && left + 720 * zoom > 0)
+      }
+    }
+    resize(1300, 600)
+    engine.setZoom(1)
+    for (let i = 0; i < 300; i++) flushFrame()
+    engine.setZoom(0.82)
+    for (let i = 0; i < 40; i++) look(1300, engine.getZoom(), new Set())
+    expect([...alphas]).toEqual([Math.round(0.2 * 1e9)])
+    expect(cropped).toBeGreaterThan(50)
+  })
+})
+
+test('the sheet is fixed: while zooming out and back every numbered line is painted once, in one column, at one sheet position, at any window width', () => {
+  withCanvas(numbered, ({ engine, flushFrame, focusSentence, resize, screenText, scales }) => {
+    for (const width of [880, 1024, 1440]) {
+      resize(width, 600)
+      engine.setZoom(1)
+      focusSentence(150)
+      for (let i = 0; i < 300; i++) flushFrame()
+      const sheet = new Map<number, [number, number]>()
+      const columns = new Set<number>()
+      let frames = 0
+      const frame = (z: number) => {
+        engine.setZoom(z)
+        screenText.length = 0
+        engine.setFocusStyle('gray')
+        flushFrame()
+        const k = scales.at(-1)!
+        const numbers = settledNumbers(screenText)
+        const lines = numbers.map(entry => entry.line)
+        expect(new Set(lines).size).toBe(lines.length)
+        for (const entry of numbers) {
+          const x = width / 2 + (entry.x - width / 2) / k
+          const y = 300 + (entry.y - 300) / k
+          columns.add(Math.round(x / 864))
+          const was = sheet.get(entry.line)
+          if (!was) sheet.set(entry.line, [x, y])
+          else {
+            expect(x).toBeCloseTo(was[0], 4)
+            expect(y).toBeCloseTo(was[1], 4)
+          }
+        }
+        frames++
+      }
+      for (let z = 0.995; z > 0.8; z *= 0.995) frame(z)
+      for (let z = 0.8; z < 1; z /= 0.995) frame(z)
+      expect(frames).toBeGreaterThan(60)
+      expect(columns.size).toBeGreaterThanOrEqual(3)
+      expect(sheet.size).toBeGreaterThan(60)
+    }
+  })
+})
+
+const longNumbered = Array.from({ length: 3000 }, (_, i) => `Line ${i} holds a sentence.`).join('\n')
+const longWrapped = Array.from({ length: 2000 }, (_, i) => `Line ${i} holds a sentence that runs on and on across the reading column until it wraps.`).join('\n')
+
+test('zoomed out, real neighbouring text fills the window above, below and to the sides, earlier text above or left and later below or right, with no line twice and no readable words overlapping', () => {
+  for (const [width, height] of [[1440, 900], [2400, 1200], [1024, 600]]) {
+    withCanvas(longWrapped, ({ engine, flushFrame, focusSentence, resize, inked, screenText }) => {
+      resize(width, height)
+      focusSentence(1000)
+      for (let i = 0; i < 200; i++) flushFrame()
+      for (const asked of [0.5, 0.33]) {
+        const zoom = Math.max(asked, engine.inspect().barsZoom)
+        engine.setZoom(zoom)
+        for (let i = 0; i < 300; i++) flushFrame()
+        inked.length = 0
+        screenText.length = 0
+        engine.setFocusStyle('gray')
+        flushFrame()
+        expect(engine.inspect().mapMix).toBe(0)
+        const cells = new Set<string>()
+        for (const ink of inked) {
+          if (ink.alpha <= 0.02) continue
+          for (let cx = Math.max(0, Math.floor(ink.x / (width / 12))); cx <= Math.min(11, Math.floor((ink.x + ink.width) / (width / 12))); cx++)
+            for (let cy = Math.max(0, Math.floor(ink.y / (height / 8))); cy <= Math.min(7, Math.floor((ink.y + ink.height) / (height / 8))); cy++) cells.add(`${cx},${cy}`)
+        }
+        const row = (cy: number) => Array.from({ length: 12 }, (_, cx) => cells.has(`${cx},${cy}`)).filter(Boolean).length
+        expect(cells.size).toBeGreaterThanOrEqual(12 * 8 * 0.85)
+        expect(row(0)).toBeGreaterThanOrEqual(9)
+        expect(row(7)).toBeGreaterThanOrEqual(9)
+        if (zoom > asked) continue
+
+        const numbers = settledNumbers(screenText)
+        const lines = numbers.filter(entry => entry.line !== 1000).map(entry => entry.line)
+        expect(new Set(lines).size).toBe(lines.length)
+        const sheetY = (y: number) => height / 2 + (y - height / 2) / zoom
+        const middle = numbers.filter(entry => Math.abs(entry.x + 360 * zoom - width / 2) < 400 * zoom && sheetY(entry.y) > -40 && sheetY(entry.y) < height + 40)
+        const lo = Math.min(...middle.map(entry => entry.line))
+        const hi = Math.max(...middle.map(entry => entry.line))
+        const above = numbers.filter(entry => sheetY(entry.y) < -40 && entry.line !== 1000)
+        const below = numbers.filter(entry => sheetY(entry.y) > height + 40)
+        expect(above.length).toBeGreaterThan(5)
+        expect(below.length).toBeGreaterThan(5)
+        for (const entry of above) expect(entry.line).toBeLessThan(lo)
+        for (const entry of below) expect(entry.line).toBeGreaterThan(hi)
+        if (asked === 0.5) {
+          const words = inked.filter(ink => ink.text !== null && ink.alpha > 0.02 && ink.height > 4 && !(ink.k === 1 && ink.height === 15)).sort((a, b) => a.y - b.y)
+          for (let i = 0; i < words.length; i++)
+            for (let j = i + 1; j < words.length && words[j].y < words[i].y + words[i].height - 0.5; j++)
+              expect(words[i].x < words[j].x + words[j].width - 0.5 && words[j].x < words[i].x + words[i].width - 0.5).toBe(false)
+        }
+      }
+    })
+  }
+})
+
+test('rows above and below come in dim from their first pixel and darken gradually as the zoom pulls out, and zooming back paints exactly what the way out painted', () => {
+  withCanvas(longNumbered, ({ engine, flushFrame, focusSentence, resize, screenText, screenBars }) => {
+    resize(1440, 900)
+    focusSentence(1500)
+    for (let i = 0; i < 200; i++) flushFrame()
+    const out = new Map<string, string>()
+    const alphaOf = new Map<number, number>()
+    let firstSeen = 0
+    let paints = 0
+    const frame = (z: number, back: boolean) => {
+      engine.setZoom(z)
+      for (let i = 0; i < 100; i++) flushFrame()
+      screenText.length = 0
+      screenBars.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      const key = z.toFixed(6)
+      const painted = JSON.stringify([screenText.map(e => [e.text, e.x.toFixed(4), e.y.toFixed(4), e.alpha.toFixed(6)]), screenBars.map(b => [b.x.toFixed(4), b.y.toFixed(4), b.width.toFixed(4), b.alpha.toFixed(6)])])
+      if (!back) out.set(key, painted)
+      else if (out.has(key)) {
+        expect(painted).toBe(out.get(key)!)
+        paints++
+      }
+      if (back) return
+      const opening = alphaOf.size === 0
+      for (const entry of settledNumbers(screenText)) {
+        if (450 + (entry.y - 450) / z > -40) continue
+        const was = alphaOf.get(entry.line)
+        expect(entry.alpha).toBeGreaterThan(0.05)
+        if (opening) expect(entry.alpha).toBeLessThan(0.1)
+        if (was === undefined) {
+          firstSeen++
+        } else {
+          expect(entry.alpha).toBeGreaterThanOrEqual(was - 1e-9)
+          expect(entry.alpha - was).toBeLessThan(0.02)
+        }
+        alphaOf.set(entry.line, entry.alpha)
+      }
+    }
+    const zooms: number[] = []
+    for (let z = 1; z > 0.45; z *= 0.98) zooms.push(z)
+    for (const z of zooms) frame(z, false)
+    for (const z of [...zooms].reverse()) frame(z, true)
+    expect(firstSeen).toBeGreaterThan(20)
+    expect(paints).toBe(zooms.length)
+    expect(Math.max(...alphaOf.values())).toBeGreaterThan(0.15)
+  })
+})
+
+test('a click on any line painted above, below or beside the middle reads that line, and zooming back in brings it to the middle', () => {
+  withCanvas(longNumbered, ({ engine, flushFrame, focusSentence, resize, click, screenText }) => {
+    resize(1440, 900)
+    let clicks = 0
+    for (const [zoom, pick] of [[0.5, 0], [0.5, 1], [0.5, 2], [0.5, 3], [0.33, 0], [0.33, 3], [0.7, 0], [0.7, 1]] as const) {
+      engine.setZoom(1)
+      focusSentence(1500)
+      for (let i = 0; i < 200; i++) flushFrame()
       engine.setZoom(zoom)
       for (let i = 0; i < 300; i++) flushFrame()
       screenText.length = 0
       engine.setFocusStyle('gray')
       flushFrame()
-      const left = width / 2 - (width / 2) / zoom
-      const right = width / 2 + (width / 2) / zoom
-      const middle = width / 2 - 360
-      for (const entry of settledNumbers(screenText)) {
-        const x = width / 2 + (entry.x - width / 2) / zoom
-        const column = Math.floor((x - middle) / pitch + 0.5)
-        expect(middle + column * pitch).toBeGreaterThanOrEqual(left - 1)
-        expect(middle + column * pitch + 720).toBeLessThanOrEqual(right + 1)
-      }
+      const sheetY = (y: number) => 450 + (y - 450) / zoom
+      const numbers = settledNumbers(screenText).filter(entry => entry.x > 10 && entry.x < 1300 && entry.y > 10 && entry.y < 880)
+      const choices = [
+        numbers.find(entry => sheetY(entry.y) < -40),
+        numbers.findLast(entry => sheetY(entry.y) > 940),
+        numbers.find(entry => sheetY(entry.y) < -40 && entry.x > 900),
+        numbers.findLast(entry => sheetY(entry.y) > 940 && entry.x < 400),
+      ]
+      const target = choices[pick] ?? choices[0]
+      if (!target) continue
+      click(target.x + 4, target.y + 3 * zoom)
+      expect(engine.getGlobalSentence()).toBe(target.line)
+      clicks++
+      engine.setZoom(1)
+      for (let i = 0; i < 300; i++) flushFrame()
+      screenText.length = 0
+      engine.setFocusStyle('highlight')
+      flushFrame()
+      const settled = settledNumbers(screenText).find(entry => entry.line === target.line && entry.alpha === 1)!
+      expect(settled.x).toBeGreaterThanOrEqual(360)
+      expect(settled.x).toBeLessThan(1080)
+      expect(Math.abs(settled.y - 450)).toBeLessThan(30)
+    }
+    expect(clicks).toBe(8)
+  })
+})
+
+test('the zoomed-out sheet of a very large text paints each frame quickly', () => {
+  withCanvas(chapters(240, 40), ({ engine, flushFrame, focusSentence, resize }) => {
+    resize(1440, 900)
+    focusSentence(20000)
+    for (let i = 0; i < 100; i++) flushFrame()
+    const { minZoom } = engine.inspect()
+    let frames = 0
+    let worst = 0
+    for (let z = 1; z > minZoom; z *= 0.96) {
+      engine.setZoom(z)
+      const started = Bun.nanoseconds()
+      flushFrame()
+      worst = Math.max(worst, (Bun.nanoseconds() - started) / 1e6)
+      frames++
+    }
+    expect(frames).toBeGreaterThan(30)
+    expect(worst).toBeLessThan(250)
+  })
+})
+
+test('a click on a cropped side column reads the sentence painted under it, and a click above or below a strip or the middle column lands only on text painted in that column', () => {
+  const long = Array.from({ length: 300 }, (_, i) => `${Array(24).fill(`w${i}`).join(' ')}.`).join('\n')
+  withCanvas(long, ({ engine, flushFrame, focusSentence, resize, click, inked }) => {
+    const paint = () => {
+      inked.length = 0
+      engine.setFocusStyle('gray')
+      flushFrame()
+      return inked.filter(ink => ink.text !== null && /^w\d+/.test(ink.text) && ink.alpha > 0.01)
+    }
+    resize(1024, 600)
+    focusSentence(150)
+    for (let i = 0; i < 300; i++) flushFrame()
+    const under = paint().find(ink => ink.alpha < 0.5 && ink.x <= 30 && 30 <= ink.x + ink.width && ink.y > 200 && ink.y < 400)!
+    expect(under.x).toBeLessThan(0)
+    click(30, under.y + under.height / 2)
+    expect(engine.getGlobalSentence()).toBe(Number(under.text!.match(/^w(\d+)/)![1]))
+
+    resize(1440, 900)
+    focusSentence(150)
+    engine.setZoom(0.7)
+    for (let i = 0; i < 300; i++) flushFrame()
+    const pitch = 720 + 720 * 0.12
+    const shownIn = (column: number) => {
+      const left = 720 + (360 + column * pitch - 720) * 0.7
+      return { x: left + 300 * 0.7, lines: new Set(paint().filter(ink => ink.x >= left - 1 && ink.x < left + 720 * 0.7).map(ink => Number(ink.text!.match(/^w(\d+)/)![1]))) }
+    }
+    for (const [column, y] of [[1, 40], [-1, 870], [0, 20], [0, 885]]) {
+      focusSentence(150)
+      for (let i = 0; i < 300; i++) flushFrame()
+      const { x, lines } = shownIn(column)
+      expect(lines.size).toBeGreaterThan(5)
+      click(x, y)
+      expect(lines.has(engine.getGlobalSentence()!)).toBe(true)
     }
   })
 })
