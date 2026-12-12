@@ -57,6 +57,45 @@ describe('suggestWords', () => {
     expect(lantern === -1 || lantern > distinctive.indexOf('compass')).toBe(true)
   })
 
+  test('the third group continues the concentrated ranking instead of listing evenly spread words', () => {
+    const bunched = ['velvet', 'compass', 'anchor', 'saddle', 'chimney', 'orchid']
+    const model = parseText(longText(b => `The ${bunched[Math.floor(b / 10)]} was there. The ${bunched[Math.floor(b / 10)]} stayed.`))
+    const { distinctive, common } = suggestWords(model)
+    expect(distinctive.length).toBe(3)
+    expect(common.length).toBe(3)
+    expect([...distinctive, ...common].sort()).toEqual([...bunched].sort())
+  })
+
+  test('with section headings a word confined to one chapter leads the concentrated words', () => {
+    const chapters = [0, 1, 2, 3, 4].map(c => `## Part ${c + 1}\n\n${longText(b => c === 3 && b % 3 === 0 ? 'The compass turned.' : '', 12)}`)
+    const { distinctive } = suggestWords(parseMarkdownText(chapters.join('\n\n')))
+    expect(distinctive[0]).toBe('compass')
+  })
+
+  test('words that live only in a contents list or a licence at the edges are not offered', () => {
+    const contents = Array.from({ length: 20 }, (_, i) => `Engraving of the harbour ${i + 3}`).join('\n\n')
+    const licence = ['SECTION ONE', 'SECTION TWO', 'SECTION THREE', 'Donations keep the archive going. Donations are welcome. Send donations by post. Donations help the volunteers.'].join('\n\n')
+    const model = parseMarkdownText(`${contents}\n\n${longText(() => '')}\n\n${licence}`)
+    const words = all(suggestWords(model))
+    expect(words.length).toBeGreaterThan(5)
+    expect(words).not.toContain('engraving')
+    expect(words).not.toContain('donation')
+    expect(words).not.toContain('donations')
+  })
+
+  test('the same words written as prose at the edges are offered', () => {
+    const opening = Array.from({ length: 20 }, () => 'The engraving of the harbour was hung.').join(' ')
+    const model = parseMarkdownText(`${opening}\n\n${longText(() => '')}`)
+    expect(all(suggestWords(model))).toContain('engraving')
+  })
+
+  test('a list-like paragraph run in the middle does not count', () => {
+    const list = Array.from({ length: 12 }, (_, i) => `Compass Rose ${i + 40}`).join('\n\n')
+    const model = parseMarkdownText(longText(b => b === 30 ? `\n\n${list}\n\n` : ''))
+    expect(model.words.filter(w => w.text === 'Compass').length).toBe(12)
+    expect(all(suggestWords(model))).not.toContain('compass')
+  })
+
   test('stopwords, numbers and short words never appear', () => {
     const model = parseText(longText(b => `In 1859 there were 42 of them and the ox was there, which they would say was 3rd.`))
     const words = all(suggestWords(model))

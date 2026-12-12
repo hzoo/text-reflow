@@ -11,18 +11,32 @@ const STOP = new Set((
 export type Suggestions = { names: string[]; distinctive: string[]; common: string[] }
 
 export const DISTINCTIVE_MIN_WORDS = 5000
+export const SLICES = 12
+export const EDGE = 0.05
+const MATTER_RUN = 3
+const MATTER_MAX_WORDS = 40
 
-const OPEN = 1, CLOSE = 2, BRA = 4, KET = 8
+const OPEN = 1, CLOSE = 2, BRA = 4, KET = 8, ENDS = 16
 const CAP = 1, ALLCAPS = 2
 const CORE = /^[^\p{L}]*(\p{L}+)(?:['’]s)?[^\p{L}]*$/u
 const PLAIN = /^[a-z]{3,}$/
+const LOWER_END = /^[^\p{L}]*\p{Ll}.*[.!?][”’"')\]]*$/u
 const OPENERS = `"“‘'([`
 const CLOSERS = `.!?:;"“”'‘’—)]`
 const TITLES = /^(?:mr|mrs|ms|dr|st|messrs|rev|capt|col|gen|lt|mt)\.$/i
 const DASHES = /[—–]|--/
-const INFLECTED = /(?:[^e]ed|ly|ing)$/
+
+const CHUNK = 8191
 
 export function suggestWords(model: Pick<DocumentModel, 'words'>, k = 6): Suggestions {
+  const steps = suggestSteps(model, k)
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value
+  }
+}
+
+export function* suggestSteps(model: Pick<DocumentModel, 'words'>, k = 6): Generator<void, Suggestions, void> {
   const words = model.words
   const n = words.length
   const ids = new Map<string, number>()
@@ -42,11 +56,13 @@ export function suggestWords(model: Pick<DocumentModel, 'words'>, k = 6): Sugges
       return r
     }
     const head = trimmed[0], tail = trimmed[trimmed.length - 1]
+    const title = tail === '.' && TITLES.test(trimmed)
     let flag = 0
     if (OPENERS.includes(head)) flag |= OPEN
-    if (CLOSERS.includes(tail) && !(tail === '.' && TITLES.test(trimmed))) flag |= CLOSE
+    if (CLOSERS.includes(tail) && !title) flag |= CLOSE
     if (head === '[') flag |= BRA
     if (trimmed.includes(']')) flag |= KET
+    if (!title && LOWER_END.test(trimmed)) flag |= ENDS
     rawFlag.push(flag)
     for (const piece of DASHES.test(trimmed) ? trimmed.split(DASHES) : [trimmed]) {
       const s = CORE.exec(piece)?.[1]
@@ -70,51 +86,120 @@ export function suggestWords(model: Pick<DocumentModel, 'words'>, k = 6): Sugges
 
   const rawOf = new Int32Array(n).fill(-1)
   const initialAt = new Uint8Array(n)
-  let pieces = 0
+  const paraOf = new Int32Array(n)
+  const paraStart: number[] = [], paraWords: number[] = [], paraKind: number[] = []
+  const HEADING = 1, PROSE = 2
+  let para = -1
+  let paraIndex = -1
   let inBracket = false
   let prevClose = true
   let prevSentence = -1
   for (let i = 0; i < n; i++) {
+    if ((i & CHUNK) === CHUNK) yield
     const w = words[i]
+    if (w.paragraphIndex !== paraIndex) {
+      paraIndex = w.paragraphIndex
+      para++
+      paraStart.push(i)
+      paraWords.push(0)
+      paraKind.push(0)
+    }
+    paraOf[i] = para
     const newSentence = w.sentenceIndex !== prevSentence
     prevSentence = w.sentenceIndex
     if (w.imageUrl) { prevClose = true; continue }
     const r = raws.get(w.text) ?? intern(w.text)
     const flag = rawFlag[r]
-    if (newSentence || prevClose || (flag & OPEN) !== 0 || w.baseScale > 1.01) initialAt[i] = 1
+    if (newSentence || prevClose || (flag & OPEN) !== 0) initialAt[i] = 1
     prevClose = (flag & CLOSE) !== 0
     if (flag & BRA) inBracket = true
     const skip = inBracket
     if (flag & KET) inBracket = false
     if (skip) continue
     rawOf[i] = r
-    pieces += rawEnd[r] - rawStart[r]
+    paraWords[para]++
+    if (w.baseScale > 1.01) paraKind[para] |= HEADING
+    else if (flag & ENDS) paraKind[para] |= PROSE
   }
+
+  yield
+  const paras = para + 1
+  const matter = new Uint8Array(paras)
+  let matterWords = 0, countedWords = 0
+  for (let q = 0; q < paras; q++) {
+    countedWords += paraWords[q]
+    if ((paraKind[q] & HEADING) || (!(paraKind[q] & PROSE) && paraWords[q] <= MATTER_MAX_WORDS)) {
+      matter[q] = 1
+      matterWords += paraWords[q]
+    }
+  }
+  if (matterWords * 2 > countedWords) for (let q = 0; q < paras; q++) matter[q] = paraKind[q] & HEADING ? 1 : 0
+  let frontEnd = 0, backStart = paras
+  let runStart = -1, runLength = 0
+  for (let q = 0; q <= paras; q++) {
+    if (q < paras && paraWords[q] === 0) continue
+    if (q < paras && matter[q]) {
+      if (runLength++ === 0) runStart = q
+      continue
+    }
+    if (runLength >= MATTER_RUN) {
+      if (paraStart[runStart] < EDGE * n) frontEnd = q
+      else if (paraStart[runStart] >= (1 - EDGE) * n && backStart === paras) backStart = runStart
+    }
+    runLength = 0
+  }
+  const body = new Uint8Array(paras)
+  let headings = 0
+  for (let q = frontEnd; q < backStart; q++) {
+    if (paraKind[q] & HEADING) headings++
+    body[q] = matter[q] ? 0 : 1
+  }
+  const bodyFrom = frontEnd < paras ? paraStart[frontEnd] : n
+  const bodyTo = backStart < paras ? paraStart[backStart] : n
+  const byHeading = headings >= 3
+  const secOfPara = new Int32Array(paras)
+  let S = SLICES
+  if (byHeading) {
+    const group = headings > 2 * SLICES ? SLICES / Math.max(1, bodyTo - bodyFrom) : 0
+    let s = 0, start = 0
+    for (let q = frontEnd; q < backStart; q++) {
+      if ((paraKind[q] & HEADING) && q > frontEnd && !(paraKind[q - 1] & HEADING)) {
+        const at = group ? ((paraStart[q] - bodyFrom) * group) | 0 : start + 1
+        if (at > start) { s++; start = at }
+      }
+      secOfPara[q] = s
+    }
+    S = s + 1
+  }
+  const slice = S / Math.max(1, bodyTo - bodyFrom)
 
   const T = word.length
   const count = new Int32Array(T), capMid = new Int32Array(T), lowMid = new Int32Array(T), mid = new Int32Array(T)
-  const parts = new Int32Array(T), lastPart = new Int32Array(T).fill(-1), partCount = new Int32Array(T)
-  const segId = new Int32Array(pieces + T), segCount = new Int32Array(pieces + T)
+  const lastSec = new Int32Array(T).fill(-1), secCount = new Int32Array(T)
+  const segs: number[] = []
+  const secPieces = new Float64Array(S)
   const pId = Int32Array.from(pieceId), pCase = Uint8Array.from(pieceCase)
   const rStart = Int32Array.from(rawStart), rEnd = Int32Array.from(rawEnd)
-  const P = Math.max(10, Math.min(200, Math.floor(n / 2000)))
-  const invP = 1 / P
-  let segs = 0
-  for (let i = 0; i < n; i++) {
+  let pieces = 0
+  for (let i = bodyFrom; i < bodyTo; i++) {
+    if ((i & CHUNK) === CHUNK) yield
     const r = rawOf[i]
     if (r < 0) continue
-    const part = (i * P / n) | 0
-    const first = rStart[r]
-    for (let p = first, end = rEnd[r]; p < end; p++) {
+    const q = paraOf[i]
+    if (!body[q]) continue
+    const sec = byHeading ? secOfPara[q] : ((i - bodyFrom) * slice) | 0
+    const first = rStart[r], end = rEnd[r]
+    secPieces[sec] += end - first
+    pieces += end - first
+    for (let p = first; p < end; p++) {
       const id = pId[p]
       count[id]++
-      if (part !== lastPart[id]) {
-        if (lastPart[id] >= 0) { segId[segs] = id; segCount[segs++] = partCount[id] }
-        lastPart[id] = part
-        partCount[id] = 0
-        parts[id]++
+      if (sec !== lastSec[id]) {
+        if (lastSec[id] >= 0) segs.push(id, lastSec[id], secCount[id])
+        lastSec[id] = sec
+        secCount[id] = 0
       }
-      partCount[id]++
+      secCount[id]++
       const c = pCase[p]
       if ((p === first && initialAt[i]) || c === ALLCAPS) continue
       mid[id]++
@@ -122,15 +207,23 @@ export function suggestWords(model: Pick<DocumentModel, 'words'>, k = 6): Sugges
       else lowMid[id]++
     }
   }
-  for (let id = 0; id < T; id++) if (lastPart[id] >= 0) { segId[segs] = id; segCount[segs++] = partCount[id] }
-  const dp = new Float64Array(T)
-  for (let s = 0; s < segs; s++) {
-    const id = segId[s]
-    const d = segCount[s] / count[id] - invP
-    if (d > 0) dp[id] += d
+  yield
+  for (let id = 0; id < T; id++) if (lastSec[id] >= 0) segs.push(id, lastSec[id], secCount[id])
+  const share = new Float64Array(S)
+  let minShare = 1
+  for (let s = 0; s < S; s++) {
+    share[s] = pieces > 0 ? secPieces[s] / pieces : 0
+    if (share[s] < minShare) minShare = share[s]
   }
-  for (let id = 0; id < T; id++) dp[id] /= 1 - invP
+  const dp = new Float64Array(T)
+  for (let j = 0; j < segs.length; j += 3) {
+    const id = segs[j], sh = share[segs[j + 1]]
+    dp[id] += Math.abs(segs[j + 2] / count[id] - sh) - sh
+  }
+  const norm = minShare < 1 ? 0.5 / (1 - minShare) : 0
+  for (let id = 0; id < T; id++) dp[id] = (1 + dp[id]) * norm
 
+  yield
   const owner = new Int32Array(T)
   for (let id = 0; id < T; id++) {
     owner[id] = id
@@ -139,20 +232,23 @@ export function suggestWords(model: Pick<DocumentModel, 'words'>, k = 6): Sugges
     const stem = ids.get(w.slice(0, -1)) ?? (w.endsWith('es') ? ids.get(w.slice(0, -2)) : undefined)
     if (stem !== undefined && capMid[id] * 2 <= mid[id]) owner[id] = stem
   }
-  const fc = new Float64Array(T), fmid = new Float64Array(T), fcap = new Float64Array(T), flow = new Float64Array(T)
+  const fc = new Float64Array(T), fmid = new Float64Array(T), fcap = new Float64Array(T), flow = new Float64Array(T), fdp = new Float64Array(T)
   for (let id = 0; id < T; id++) {
     const o = owner[id]
-    fc[o] += count[id]; fmid[o] += mid[id]; fcap[o] += capMid[id]; flow[o] += lowMid[id]
+    fc[o] += count[id]; fmid[o] += mid[id]; fcap[o] += capMid[id]; flow[o] += lowMid[id]; fdp[o] += dp[id] * count[id]
   }
+  for (let id = 0; id < T; id++) if (fc[id] > 0) fdp[id] /= fc[id]
 
+  yield
   const minF = Math.max(3, Math.round(Math.log10(pieces + 1) - 1))
+  const minConcentrated = Math.max(minF + 1, Math.round(pieces / 8000))
   const isName = (id: number) => fcap[id] >= 1 && fcap[id] >= 0.85 * fmid[id] && (fcap[id] >= 2 || (flow[id] === 0 && fc[id] >= 2))
   const chosen: string[] = []
   const scores = new Float64Array(T)
   const top = (score: (id: number) => number, keep: (id: number) => boolean) => {
     const cand: number[] = []
     for (let id = 0; id < T; id++) {
-      if (owner[id] !== id || count[id] === 0 || STOP.has(word[id]) || !keep(id)) continue
+      if (owner[id] !== id || fc[id] === 0 || STOP.has(word[id]) || !keep(id)) continue
       const s = score(id)
       if (s > 0) { scores[id] = s; cand.push(id) }
     }
@@ -168,16 +264,14 @@ export function suggestWords(model: Pick<DocumentModel, 'words'>, k = 6): Sugges
     }
     return out
   }
-  const clump = (id: number) => {
-    const f = count[id]
-    return f < 2 ? 0 : P * (1 - Math.pow(1 - invP, f)) / parts[id]
-  }
 
   const names = top(id => fc[id], id => isName(id) && fc[id] >= Math.min(minF, 2 + Math.floor(pieces / 50000)))
-  const common = top(id => fc[id] * (1 - 0.5 * dp[id]), id => !isName(id) && word[id].length >= 4 && fc[id] >= minF)
-  const distinctive = n < DISTINCTIVE_MIN_WORDS ? [] : top(
-    id => Math.log2(fc[id]) * Math.log(clump(id)) * Math.min(1, (word[id].length - 3) / 4) * (INFLECTED.test(word[id]) ? 0.4 : 1),
-    id => !isName(id) && word[id].length >= 5 && fc[id] >= minF + 1,
-  )
-  return { names, distinctive, common }
+  if (n < DISTINCTIVE_MIN_WORDS) {
+    const common = top(id => fc[id] * (1 - 0.5 * fdp[id]), id => !isName(id) && word[id].length >= 4 && fc[id] >= minF)
+    return { names, distinctive: [], common }
+  }
+  yield
+  const concentrated = top(id => fdp[id] * Math.log(fc[id]), id => !isName(id) && word[id].length >= 4 && fc[id] >= minConcentrated)
+  const half = Math.ceil(concentrated.length / 2)
+  return { names, distinctive: concentrated.slice(0, half), common: concentrated.slice(half) }
 }
