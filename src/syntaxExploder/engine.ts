@@ -1495,6 +1495,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     coreFrom = Math.max(from, spanFrom)
     coreTo = Math.min(to, spanTo)
     rung = next
+    if (mapCentre() > 1e-3) coreFrom = coreTo = 0
     tileFade = 0
     shotLive = captureTiles()
   }
