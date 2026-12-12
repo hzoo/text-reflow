@@ -603,7 +603,7 @@ test('between re-tilings a zoom scales the whole sheet of columns about one poin
     for (let i = 0; i < 200; i++) flushFrame()
     const [, next] = engine.inspect().rungs
     const sheets: Map<number, { x: number; y: number }>[] = []
-    for (const zoom of [0.97, 0.8, 0.66, next * 0.96]) {
+    for (const zoom of [0.97, 0.9, (0.9 + next) / 2, next * 0.96]) {
       engine.setZoom(zoom)
       for (let i = 0; i < 300; i++) flushFrame()
       expect(engine.inspect().rung).toBe(0)
@@ -670,35 +670,67 @@ test('crossing a re-tiling threshold keeps the sentence being read drawn in the 
   focusAcross(engine => { const { rungs } = engine.inspect(); return rungs[rungs.length - 1] * 0.94 }, false)
 })
 
-test('a cross-fade never shows the outgoing and incoming arrangements both at full strength', () => {
-  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, screenText, screenBars, shots, scales }) => {
-    resize(1440, 900)
-    focusSentence(400)
-    for (let i = 0; i < 200; i++) flushFrame()
-    let fades = 0
-    for (const target of [0, 1]) {
-      engine.setZoom(target)
-      for (let i = 0; i < 300; i++) {
+test('a cross-fade dissolves the outgoing arrangement into the incoming one, their strengths always summing to one', () => {
+  const dissolve = (threshold: (rungs: Float64Array) => number) => {
+    withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, screenText, screenBars, shots, scales }) => {
+      resize(2400, 900)
+      focusSentence(400)
+      for (let i = 0; i < 200; i++) flushFrame()
+      const at = threshold(engine.inspect().rungs)
+      engine.setZoom(at * 1.01)
+      for (let i = 0; i < 300; i++) flushFrame()
+      const around = () => {
         screenText.length = 0
         screenBars.length = 0
         shots.length = 0
+        engine.setFocusStyle('gray')
         flushFrame()
-        if (shots.length === 0) continue
-        fades++
-        expect(shots).toHaveLength(1)
-        const outgoing = shots[0]
-        expect(outgoing).toBeGreaterThan(0)
-        expect(outgoing).toBeLessThan(1)
         const k = scales.at(-1)!
-        const left = 720 + (360 - 720) * k - 20
-        const right = 720 + (1080 - 720) * k + 4
-        for (const mark of [...screenText, ...screenBars]) {
-          if (mark.y < 64 || (mark.x >= left && mark.x <= right)) continue
-          expect(mark.alpha).toBeLessThanOrEqual(1 - outgoing + 1e-9)
-        }
+        const left = 1200 + (840 - 1200) * k - 20
+        const right = 1200 + (1560 - 1200) * k + 4
+        return [...screenText, ...screenBars].filter(mark => mark.y >= 64 && (mark.x < left || mark.x > right)).map(mark => mark.alpha)
       }
+      engine.setZoom(at * 0.99)
+      const fading: { outgoing: number; alphas: number[] }[] = []
+      for (let i = 0; i < 120; i++) {
+        const alphas = around()
+        if (shots.length) fading.push({ outgoing: shots[0], alphas })
+      }
+      const resting = [...new Set(around().map(alpha => Math.round(alpha * 1e6)))]
+      expect(resting.length).toBeGreaterThan(0)
+      expect(fading.length).toBeGreaterThan(10)
+      let last = 1
+      for (const { outgoing, alphas } of fading) {
+        expect(outgoing).toBeGreaterThan(0)
+        expect(outgoing).toBeLessThan(last)
+        last = outgoing
+        expect(alphas.length).toBeGreaterThan(0)
+        for (const alpha of alphas) expect(resting).toContain(Math.round(alpha / (1 - outgoing) * 1e6))
+      }
+      expect(fading.some(({ outgoing }) => outgoing > 0.3 && outgoing < 0.7)).toBe(true)
+    })
+  }
+  dissolve(rungs => rungs[1] * 0.94)
+  dissolve(rungs => rungs[rungs.length - 1] * 0.94)
+})
+
+test('a fast zoom across several re-tiling thresholds always shows the arrangement for the zoom on screen, never queueing behind a dissolve', () => {
+  withCanvas(chapters(30, 12), ({ engine, flushFrame, focusSentence, resize, scales }) => {
+    resize(1440, 900)
+    focusSentence(400)
+    for (let i = 0; i < 200; i++) flushFrame()
+    const { rungs } = engine.inspect()
+    expect(rungs.length).toBeGreaterThan(4)
+    const passed = new Set<number>()
+    engine.setZoom(0)
+    for (let i = 0; i < 300; i++) {
+      flushFrame()
+      const k = scales.at(-1)!
+      const expected = rungs.filter((rung, r) => r > 0 && k < rung * 0.94).length
+      expect(engine.inspect().rung).toBe(expected)
+      passed.add(expected)
     }
-    expect(fades).toBeGreaterThan(10)
+    expect(passed.size).toBe(rungs.length)
   })
 })
 

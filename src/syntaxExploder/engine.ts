@@ -268,9 +268,10 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   const NO_SPAN = { start: 0, end: 0 }
   let sideShow = 1
   const stripShow = new Map<number, number>()
-  const RUNG_STEP = 0.5
+  const RUNG_STEP_TEXT = 0.82
+  const RUNG_STEP_BARS = 0.6
   const RUNG_SLACK = 0.06
-  const TILE_FADE_S = 0.18
+  const TILE_FADE_S = 0.3
   let rungs = new Float64Array(8)
   let mapRung = 0
   let rung = 0
@@ -282,7 +283,6 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   let coreTo = 0
   let drawnZoom = 1
   let drawnCentre = 0
-  let mapFrom = 1
   const previewBox = new Float64Array(4)
   const segAt = new Int32Array(6)
   let lineRuns: string[] = []
@@ -1124,17 +1124,14 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       animZoom = zoom
     }
 
-    if (tileFade < 1) {
+    const next = laidOut() ? rungFor(animZoom, rung) : rung
+    if (next !== rung) {
+      beginTileFade(next)
+      tileFade = Math.min(1, dt / TILE_FADE_S)
+      active = true
+    } else if (tileFade < 1) {
       active = true
       tileFade = Math.min(1, tileFade + dt / TILE_FADE_S)
-      if (tileFade === 1 && rung === mapRung) mapFrom = animZoom
-    } else if (laidOut()) {
-      const next = rungFor(animZoom, rung)
-      if (next !== rung) {
-        beginTileFade(next)
-        tileFade = Math.min(1, dt / TILE_FADE_S)
-        active = true
-      }
     }
     return active
   }
@@ -1328,14 +1325,17 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       ? viewH / ((lastLayoutMaxRow + 1) * metrics.lineH)
       : (viewH - 24 - PREVIEW_HEIGHT) / (colMaxRows * metrics.lineH)
     const top = Math.min(0.97, Math.max(Math.min(ZOOM_TEXT_MIN_PX / fontSize, fill), minZoom() * 1.15))
-    const steps = Math.max(1, Math.round(Math.log(top) / Math.log(RUNG_STEP)))
+    const bars = Math.max(top, Math.min(1, ZOOM_TEXT_MIN_PX / fontSize))
+    const textSteps = bars < 1 ? Math.max(1, Math.ceil(Math.log(bars) / Math.log(RUNG_STEP_TEXT))) : 0
+    const barSteps = top < bars ? Math.max(1, Math.round(Math.log(top / bars) / Math.log(RUNG_STEP_BARS))) : 0
+    const steps = Math.max(1, textSteps + barSteps)
     if (rungs.length < steps + 1) rungs = new Float64Array(steps + 1)
-    for (let r = 0; r < steps; r++) rungs[r] = Math.pow(top, r / steps)
+    for (let r = 0; r <= textSteps; r++) rungs[r] = Math.pow(bars, r / Math.max(1, textSteps))
+    for (let r = 1; r <= barSteps; r++) rungs[textSteps + r] = bars * Math.pow(top / bars, r / barSteps)
     rungs[steps] = top
     mapRung = steps
     rung = rungFor(animZoom, 0)
     tileFade = 1
-    mapFrom = top * (1 - RUNG_SLACK)
   }
 
   function rungFor(z: number, from: number) {
@@ -1350,10 +1350,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function mapCentre() {
-    if (!mapOn() || tileFade < 1) return 0
+    if (!mapOn()) return 0
+    const from = rungs[mapRung] * (1 - RUNG_SLACK)
     const floor = minZoom()
-    if (mapFrom <= floor * 1.0001) return 1
-    return smooth(Math.log(mapFrom / animZoom) / Math.log(mapFrom / floor))
+    if (from <= floor * 1.0001) return 1
+    return smooth(Math.log(from / animZoom) / Math.log(from / floor))
   }
 
   function stripZoom() {
@@ -1518,11 +1519,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
   }
 
   function tileOut() {
-    return tileFade < 1 ? 1 - smooth(tileFade * 2) : 0
+    return tileFade < 1 ? 1 - smooth(tileFade) : 0
   }
 
   function tileIn() {
-    return tileFade < 1 ? smooth(tileFade * 2 - 1) : 1
+    return tileFade < 1 ? smooth(tileFade) : 1
   }
 
   function drawTileShot() {
@@ -1922,7 +1923,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
 
   function drawColumnLabels() {
     const centre = mapCentre()
-    if (centre <= 0) return
+    const fade = tileIn()
     const halfW = window.innerWidth / 2
     const lineH = metrics.lineH
     const focusRun = runOf(focusColumn())
@@ -1947,7 +1948,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       }
       if (!text) continue
       const y = pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + mapDy(k, centre) - pivotY()) * animZoom
-      ctx.globalAlpha = (run === focusRun ? 1 : 0.6) * centre * centre
+      ctx.globalAlpha = (run === focusRun ? 1 : 0.6) * fade
       ctx.fillText(text, x, y - 16)
     }
     if (hoverCut) {
@@ -1955,7 +1956,7 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
       const width = runFits[hoverRun]!.full + 12
       const x = Math.max(8, Math.min(window.innerWidth - width - 8, screenX(k) - 6))
       const y = Math.max(8, pivotY() + (animPadY + animPanY + colStartRow[k] * lineH + mapDy(k, centre) - pivotY()) * animZoom - 20)
-      ctx.globalAlpha = centre
+      ctx.globalAlpha = fade
       ctx.clearRect(x, y, width, 18)
       ctx.fillText(runLabels[hoverRun], x + 6, y + 4)
     }
