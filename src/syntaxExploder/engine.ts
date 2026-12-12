@@ -2,6 +2,7 @@ import type { BeatId, FocusStyleId, Metrics } from './experiments'
 import { createRenderer, type CanvasTheme } from './engine-render'
 import { blockOfRow, blockOfWord, buildFlow, lineAtRow, measureFlow, placeBlock, type Flow, type FlowLayout, type FlowParams } from './flow'
 import type { DocumentModel, Word } from './document'
+import { NO_SEARCH, search, searchText as searchTextOf, type SearchResult } from './search'
 import { computeNextIndex, computePrevIndex, computeLastIndex, clampIndex } from './engine-sentences'
 
 type ImageCacheEntry = {
@@ -1779,31 +1780,11 @@ export function createEngine({ canvas, words: initialModel, fontFamily: fontOver
     invalidate()
   }
 
-  function setSearch(query: string): number[] {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-    if (terms.length === 0) {
-      searchHits = null
-      invalidate()
-      return []
-    }
-    const words = model.words
-    if (!searchText) searchText = words.map(w => w.displayText.toLowerCase())
-    const text = searchText
-    const hits: number[] = []
-    const sentences: number[] = []
-    const first = terms[0]
-    for (let i = 0, last = words.length - terms.length; i <= last; i++) {
-      if (!text[i].includes(first)) continue
-      let k = 1
-      while (k < terms.length && text[i + k].includes(terms[k])) k++
-      if (k < terms.length) continue
-      for (let j = 0; j < terms.length; j++) if (hits.length === 0 || hits[hits.length - 1] < i + j) hits.push(i + j)
-      const sentence = words[i].sentenceIndex
-      if (sentences[sentences.length - 1] !== sentence) sentences.push(sentence)
-    }
-    searchHits = Int32Array.from(hits)
+  function setSearch(query: string): SearchResult {
+    const result = search(model, () => searchText ??= searchTextOf(model), query)
+    searchHits = result === NO_SEARCH ? null : result.tokens
     invalidate()
-    return sentences
+    return result
   }
 
   function drawSearchHits(words: Word[], start: number, end: number, textAlpha: number, settled = false, scale = 1) {

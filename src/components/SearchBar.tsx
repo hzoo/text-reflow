@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks'
-import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, suggestions$, thread$, toggleThread } from '../state/signals'
+import { globalSentence$, searchFocus$, searchHits$, searchOpen$, searchQuery$, searchResult$, suggestions$, thread$, toggleThread } from '../state/signals'
 
 const PER_KIND = 3
 
@@ -31,7 +31,7 @@ export function SearchBar({ onStep, onPick }: { onStep: (direction: -1 | 1) => v
   const position = hits.indexOf(here)
   const count = query.trim() === ''
     ? ''
-    : hits.length === 0 ? 'none' : position >= 0 ? `${position + 1} / ${hits.length}` : `${hits.length}`
+    : hits.length === 0 ? 'none' : `${position >= 0 ? `${position + 1} / ` : ''}${hits.length}${searchResult$.value.mode === 'near' ? ' near' : ''}`
 
   return (
     <div class="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 py-2 pl-4 pr-3 w-[min(420px,calc(100vw-32px))] bg-hud-bg border border-hud-border rounded-full backdrop-blur-xl shadow-hud">

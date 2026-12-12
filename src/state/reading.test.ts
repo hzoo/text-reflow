@@ -353,12 +353,13 @@ test('G gathers the search matches when there are any, otherwise the marks, and 
   expect(state.thread$.value).toEqual({ of: 'marks', sentences: [2] })
   state.unfoldThread()
 
-  state.searchHits$.value = [1, 3]
+  state.searchResult$.value = { mode: 'near', sentences: [1, 3], thread: [0, 1, 3, 4], tokens: new Int32Array(0) }
   expect(state.stepTargets()).toEqual([1, 3])
   state.toggleThread()
   expect(state.thread$.value).toEqual({ of: 'search' })
+  expect(state.threadSentences$.value).toEqual([0, 1, 3, 4])
   state.unfoldThread()
-  state.searchHits$.value = []
+  state.searchResult$.value = { mode: 'phrase', sentences: [], thread: [], tokens: new Int32Array(0) }
 })
 
 test('copying a sentence gives its words as plain text without its pictures', () => {

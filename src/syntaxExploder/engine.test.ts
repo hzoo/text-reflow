@@ -408,9 +408,9 @@ test('search marks every match, lists the sentences that hold one, and paints ma
   const source = 'Apples fall far. Nothing here. The apple tree grew. Far apples again.'
   withCanvas(source, ({ engine, flushFrame, drawnText, bars }) => {
     flushFrame()
-    expect(engine.setSearch('apple')).toEqual([0, 2, 3])
-    expect(engine.setSearch('far apples')).toEqual([3])
-    expect(engine.setSearch('zebra')).toEqual([])
+    expect(engine.setSearch('apple').sentences).toEqual([0, 2, 3])
+    expect(engine.setSearch('far apples').sentences).toEqual([3])
+    expect(engine.setSearch('zebra').sentences).toEqual([])
 
     engine.setSearch('tree')
     drawnText.length = 0
@@ -419,7 +419,7 @@ test('search marks every match, lists the sentences that hold one, and paints ma
     expect(bars).toHaveLength(1)
     expect(drawnText.filter(entry => entry.text === 'tree ').at(-1)!.alpha).toBe(1)
 
-    expect(engine.setSearch('  ')).toEqual([])
+    expect(engine.setSearch('  ').sentences).toEqual([])
     bars.length = 0
     engine.setFocusStyle('gray')
     flushFrame()
@@ -737,7 +737,7 @@ test('gathering a search keeps only the matching sentences in book order, leaves
   const filler = Array.from({ length: 40 }, (_, i) => `Plain sentence number ${i} says nothing much.`).join(' ')
   const source = `${filler} The otter swam. ${filler} An otter slept here. ${filler} Otters play.`
   withCanvas(source, ({ engine, flushFrame, drawnText, bars }) => {
-    const hits = engine.setSearch('otter')
+    const hits = engine.setSearch('otter').sentences
     expect(hits).toEqual([40, 81, 122])
     engine.setSentence(81, { snap: true })
     for (let i = 0; i < 5; i++) flushFrame()
@@ -793,7 +793,7 @@ test('zoomed out, the sentence being read stays readable in one place at the top
 test('a gathered thread names the chapter each time it enters a new one, and still becomes a map when zoomed out', () => {
   const source = chapters(30, 12)
   withCanvas(source, ({ engine, flushFrame, drawnText, screenBars }) => {
-    const hits = engine.setSearch('Fog')
+    const hits = engine.setSearch('Fog').thread
     engine.setThread(hits)
     for (let i = 0; i < 80; i++) flushFrame()
     drawnText.length = 0
@@ -822,11 +822,11 @@ test('unfolding a thread puts every word back where it was, and still does after
       return words.map(w => `${w.targetX},${w.targetY}`).join(' ')
     }
     const before = place()
-    const hits = engine.setSearch('Fog')
+    const hits = engine.setSearch('Fog').thread
     engine.setThread(hits)
     flushFrame()
     expect(place()).not.toBe(before)
-    engine.setThread(engine.setSearch('Hail'))
+    engine.setThread(engine.setSearch('Hail').thread)
     engine.setThread(null)
     expect(place()).toBe(before)
 
@@ -1030,7 +1030,7 @@ test('every word the engine places matches a full layout of the same text, and n
         ['swipe', () => engine.scrollBy(int(-300, 300), r() < 0.5)],
         ['search', () => engine.setSearch(terms[int(0, terms.length - 1)])],
         ['marks', () => engine.setMarks([sentence(), sentence(), sentence()])],
-        ['gather', () => engine.setThread(engine.setSearch(terms[int(0, terms.length - 1)]))],
+        ['gather', () => engine.setThread(engine.setSearch(terms[int(0, terms.length - 1)]).thread)],
         ['unfold', () => engine.setThread(null)],
         ['ladder', () => engine.setBeat(r() < 0.5 ? 'ladder' : 'reader')],
         ['resize', () => resize(int(500, 1600), int(400, 1000))],
@@ -1317,5 +1317,23 @@ test('jumps inside a gathered thread report where they leave from and land as se
     click(target.x + 2, target.y + 4)
     expect(engine.getGlobalSentence()).toBe(140)
     expect(jumps).toEqual([[7, 40], [40, 140]])
+  })
+})
+
+test('gathering a near match holds every sentence of each place, and the marks cover both words', () => {
+  const source = 'A fox slept. The hen was red. Nothing here. A red fox ran. Quiet. Nothing else. A fox. Then more. Red sky.'
+  withCanvas(source, ({ engine, flushFrame, bars }) => {
+    const found = engine.setSearch('fox red')
+    expect([found.mode, found.sentences]).toEqual(['near', [0, 3]])
+    engine.setThread(found.thread)
+    const visited = [engine.getGlobalSentence()]
+    for (let i = 0; i < 3; i++) {
+      engine.nextSentence()
+      visited.push(engine.getGlobalSentence())
+    }
+    expect(visited).toEqual([0, 1, 3, 3])
+    bars.length = 0
+    flushFrame()
+    expect(bars.length).toBeGreaterThanOrEqual(4)
   })
 })

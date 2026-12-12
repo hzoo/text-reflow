@@ -45,6 +45,7 @@ import {
   zoomedOut$,
   searchQuery$,
   searchHits$,
+  searchResult$,
   thread$,
   unfoldThread,
   marks$,
@@ -144,7 +145,7 @@ export function App({ engine }: AppProps) {
     const model = document$.value
     const query = searchOpen$.value ? searchQuery$.value : ''
     if (!engine || engine.getModel() !== model) return
-    searchHits$.value = engine.setSearch(query)
+    searchResult$.value = engine.setSearch(query)
     if (findPending) {
       findPending = false
       untracked(() => findSearch(engine))

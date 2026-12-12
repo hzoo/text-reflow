@@ -1,6 +1,7 @@
 import { signal, computed, effect, batch } from '@preact/signals'
 import { parseDocument, splitParagraphs, DEFAULT_TEXT, markdownToParagraphs, extractMetadata, type DocumentModel } from '../syntaxExploder/document'
 import { suggestSteps, type Suggestions } from '../syntaxExploder/suggest'
+import { NO_SEARCH, type SearchResult } from '../syntaxExploder/search'
 import { type BeatId, type FocusStyleId } from '../syntaxExploder/experiments'
 import type { FontSizing } from '../syntaxExploder/engine'
 import { migrateOldStorage, activeEntry$, library$, addStarterEntry } from './library'
@@ -191,7 +192,8 @@ export function openSearch() {
 }
 export const zoomedOut$ = signal(false)
 export const searchQuery$ = signal('')
-export const searchHits$ = signal<number[]>([])
+export const searchResult$ = signal<SearchResult>(NO_SEARCH)
+export const searchHits$ = computed(() => searchResult$.value.sentences)
 export type Thread = { of: 'none' } | { of: 'search' } | { of: 'marks'; sentences: readonly number[] }
 const NO_THREAD: Thread = { of: 'none' }
 const SEARCH_THREAD: Thread = { of: 'search' }
@@ -256,7 +258,7 @@ export function toggleThread() {
 
 export const threadSentences$ = computed<readonly number[] | null>(() => {
   const thread = thread$.value
-  return thread.of === 'search' ? searchHits$.value : thread.of === 'marks' ? thread.sentences : null
+  return thread.of === 'search' ? searchResult$.value.thread : thread.of === 'marks' ? thread.sentences : null
 })
 
 export function stepTargets(): readonly number[] {
